@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -9,12 +9,12 @@ import hljs from 'highlight.js';
 import {
   ArrowDownToLine, ArrowLeft, ArrowRight, BookOpenText, Check, ChevronDown,
   ChevronRight, ChevronsUpDown, Code2, Command, Copy, FileCode2, FileImage,
-  FileText, Folder, FolderOpen, FolderTree, GalleryVerticalEnd, Home,
+  File, FileText, Folder, FolderOpen, FolderTree, GalleryVerticalEnd, Home,
   LogOut, Menu, Moon, PanelLeftClose, PanelLeftOpen, Search, ShieldCheck,
   Sparkles, Sun, X,
 } from 'lucide-react';
 
-const FILE_ICON = { markdown: FileText, code: FileCode2, image: FileImage };
+const FILE_ICON = { markdown: FileText, code: FileCode2, image: FileImage, file: File };
 const langByExt = {
   '.js':'javascript','.jsx':'javascript','.mjs':'javascript','.cjs':'javascript','.ts':'typescript','.tsx':'tsx','.py':'python','.go':'go','.rs':'rust','.java':'java','.kt':'kotlin','.c':'c','.h':'c','.cpp':'cpp','.cc':'cpp','.hpp':'cpp','.cs':'csharp','.php':'php','.rb':'ruby','.swift':'swift','.sh':'bash','.bash':'bash','.zsh':'bash','.ps1':'powershell','.html':'xml','.htm':'xml','.css':'css','.scss':'scss','.json':'json','.jsonc':'json','.json5':'json','.yaml':'yaml','.yml':'yaml','.toml':'ini','.xml':'xml','.sql':'sql','.graphql':'graphql','.vue':'xml','.svelte':'xml','.astro':'xml','.diff':'diff','.patch':'diff','.md':'markdown','.mdx':'markdown','.rst':'plaintext','.txt':'plaintext','.log':'plaintext','.dockerfile':'dockerfile'
 };
@@ -42,7 +42,63 @@ function CodeViewer({ content, filename }) {
   return <pre className="source-code"><code className="hljs" dangerouslySetInnerHTML={{ __html: highlighted }}/></pre>;
 }
 
-function Preview({ file, onOpenFile }) {
+function MermaidBlock({ source, theme }) {
+  const node = useRef(null);
+  const rawId = useId();
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let cancelled = false;
+    setError('');
+    (async () => {
+      try {
+        const { default: mermaid } = await import('mermaid');
+        mermaid.initialize({
+          startOnLoad: false,
+          securityLevel: 'strict',
+          suppressErrorRendering: true,
+          theme: theme === 'dark' ? 'dark' : 'neutral',
+          flowchart: { htmlLabels: false, useMaxWidth: true },
+          sequence: { useMaxWidth: true },
+        });
+        const id = `homebot-diagram-${rawId.replace(/[^a-zA-Z0-9_-]/g, '')}`;
+        const rendered = await mermaid.render(id, source);
+        if (!cancelled && node.current) node.current.innerHTML = rendered.svg;
+      } catch (e) { if (!cancelled) setError(e.message || 'This diagram could not be rendered.'); }
+    })();
+    return () => { cancelled = true; if (node.current) node.current.replaceChildren(); };
+  }, [source, theme, rawId]);
+  return <div className="mermaid-wrap">{error?<><div className="mermaid-error">Diagram source could not be rendered: {error}</div><CodeViewer content={source} filename="diagram.mmd"/></>:<div ref={node} className="mermaid-diagram"/>}</div>;
+}
+
+function parseDelimited(source, delimiter) {
+  const rows=[];let row=[],cell='',quoted=false;
+  for(let i=0;i<source.length;i++){
+    const ch=source[i];
+    if(quoted){if(ch==='"'&&source[i+1]==='"'){cell+='"';i++}else if(ch==='"')quoted=false;else cell+=ch;continue}
+    if(ch==='"'&&cell===''){quoted=true;continue}
+    if(ch===delimiter){row.push(cell);cell='';continue}
+    if(ch==='\n'||ch==='\r'){if(ch==='\r'&&source[i+1]==='\n')i++;row.push(cell);rows.push(row);row=[];cell='';continue}
+    cell+=ch;
+  }
+  if(cell||row.length){row.push(cell);rows.push(row)}
+  return rows.slice(0,1501).map(line=>line.slice(0,100));
+}
+
+function UniversalViewer({ file }) {
+  const extension=ext(file.name);
+  const raw=`/api/raw?path=${encodeURIComponent(file.path)}`;
+  if(extension==='.pdf') return <iframe className="embedded-file-viewer pdf-viewer" src={raw} title={file.name}/>
+  if(['.mp4','.m4v','.webm','.mov','.ogv'].includes(extension)) return <div className="media-viewer"><video src={raw} controls preload="metadata"/></div>;
+  if(['.mp3','.m4a','.wav','.ogg','.oga','.flac','.aac','.opus'].includes(extension)) return <div className="audio-viewer"><div className="audio-art"><BookOpenText size={31}/></div><div><b>{file.name}</b><span>{niceBytes(file.size)} · Audio</span></div><audio src={raw} controls preload="metadata"/></div>;
+  if(['.html','.htm'].includes(extension)) return <iframe className="embedded-file-viewer html-viewer" src={raw} title={file.name} sandbox=""/>;
+  if(['.csv','.tsv'].includes(extension)) {
+    const rows=parseDelimited(file.content,extension==='.tsv'?'\t':',');
+    return <div className="csv-viewer"><div className="csv-caption">{Math.max(0,rows.length-1)} rows · {rows[0]?.length||0} columns</div><div className="csv-scroll"><table><thead><tr>{(rows[0]||[]).map((value,index)=><th key={index}>{value||`Column ${index+1}`}</th>)}</tr></thead><tbody>{rows.slice(1,1501).map((line,row)=><tr key={row}>{(rows[0]||[]).map((_,column)=><td key={column}>{line[column]||''}</td>)}</tr>)}</tbody></table></div></div>;
+  }
+  return <div className="generic-file-viewer"><div className="generic-file-icon"><File size={28}/></div><div className="generic-file-kind">{extension==='.docx'||extension==='.xlsx'||extension==='.pptx'?'OFFICE DOCUMENT':'FILE'}</div><h3>{file.name}</h3><p>{niceBytes(file.size)} · This format is available to download.</p><a href={raw} download={file.name}><ArrowDownToLine size={16}/> Download file</a></div>;
+}
+
+function Preview({ file, onOpenFile, theme }) {
   const base = parentOf(file.path);
   const toRootPath = (value) => {
     try {
@@ -65,7 +121,7 @@ function Preview({ file, onOpenFile }) {
       return <img src={`/api/asset?path=${encodeURIComponent(target)}`} alt={alt} loading="lazy" {...props}/>;
     },
     table({children,...props}){return <div className="table-wrap"><table {...props}>{children}</table></div>},
-    pre({children,...props}){return <pre {...props}>{children}</pre>},
+    pre({children,...props}){const child=Array.isArray(children)?children[0]:children;const classes=child?.props?.className||'';if(/language-mermaid/.test(classes)){const source=String(child.props.children||'').replace(/\n$/,'');return <MermaidBlock source={source} theme={theme}/>};return <pre {...props}>{children}</pre>},
   }}>{file.content}</ReactMarkdown></div>;
 }
 
@@ -76,6 +132,9 @@ export default function Reader() {
   const searchRef = useRef(null);
   const [path, setPath] = useState('');
   const [entries, setEntries] = useState([]);
+  const [rootEntries, setRootEntries] = useState([]);
+  const [navExpanded, setNavExpanded] = useState({});
+  const [navChildren, setNavChildren] = useState({});
   const [file, setFile] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -99,6 +158,7 @@ export default function Reader() {
       const body = await response.json();
       if (!response.ok) throw new Error(body.error || 'Could not open this folder.');
       setEntries(body.entries || []);
+      if (!nextPath) setRootEntries(body.entries || []);
       if (push) history.pushState({ path: nextPath }, '', nextPath ? `/?path=${encodeURIComponent(nextPath)}` : '/');
     } catch (e) { setError(e.message); setEntries([]); }
     finally { setLoading(false); }
@@ -106,19 +166,25 @@ export default function Reader() {
 
   const openFile = useCallback(async (nextPath, push = true) => {
     if (!nextPath) return;
-    setLoading(true); setError(''); setSourceMode(false);
+    setLoading(true); setError(''); setSourceMode(false); setMobileNav(false);
     try {
-      const imageFile = /\.(png|jpe?g|gif|webp|svg|avif|ico|bmp)$/i.test(nextPath);
-      const [response, listing] = await Promise.all([
-        imageFile ? Promise.resolve(null) : fetch(fileUrl(nextPath), { cache: 'no-store' }),
-        fetch(`/api/files?path=${encodeURIComponent(parentOf(nextPath))}&hidden=${hidden}`, { cache: 'no-store' }),
-      ]);
-      const body = imageFile ? null : await response.json();
+      const parent = parentOf(nextPath);
+      const listing = await fetch(`/api/files?path=${encodeURIComponent(parent)}&hidden=${hidden}`, { cache: 'no-store' });
       const dir = await listing.json();
-      if (!imageFile && !response.ok) throw new Error(body.error || 'Could not open this file.');
-      const imageMeta = imageFile ? (dir.entries||[]).find((entry)=>entry.path===nextPath) : null;
-      if (imageFile && !imageMeta) throw new Error('Could not find this image.');
-      setFile(imageFile ? {...imageMeta,content:''} : body); setPath(parentOf(nextPath)); setEntries(dir.entries || []);
+      if (!listing.ok) throw new Error(dir.error || 'Could not open this folder.');
+      const meta = (dir.entries||[]).find((entry)=>entry.path===nextPath);
+      if (!meta || meta.kind==='folder') throw new Error('Could not find this file.');
+      const extension = ext(nextPath);
+      const browserViewed = meta.kind==='image' || ['.pdf','.mp4','.m4v','.webm','.mov','.ogv','.mp3','.m4a','.wav','.ogg','.oga','.flac','.aac','.opus','.html','.htm','.docx','.xlsx','.pptx'].includes(extension);
+      let opened = {...meta,content:''};
+      if (!browserViewed && ['markdown','code'].includes(meta.kind)) {
+        const response = await fetch(fileUrl(nextPath), { cache: 'no-store' });
+        const body = await response.json();
+        if (!response.ok) throw new Error(body.error || 'Could not open this file.');
+        opened = body;
+      }
+      setFile(opened); setPath(parent); setEntries(dir.entries || []);
+      if (!parent) setRootEntries(dir.entries || []);
       if (push) history.pushState({ file: nextPath }, '', `/?file=${encodeURIComponent(nextPath)}`);
       setRecent((old) => [nextPath, ...old.filter((item)=>item!==nextPath)].slice(0,5));
       try { localStorage.setItem('homebot-recent', JSON.stringify([nextPath, ...JSON.parse(localStorage.getItem('homebot-recent')||'[]').filter((item)=>item!==nextPath)].slice(0,5))); } catch {}
@@ -152,7 +218,7 @@ export default function Reader() {
     return()=>{clearTimeout(timer);controller.abort()}
   },[search]);
 
-  const folders = useMemo(()=>entries.filter(item=>item.kind==='folder'),[entries]);
+  const folders = useMemo(()=>rootEntries.filter(item=>item.kind==='folder'),[rootEntries]);
   const files = useMemo(()=>entries.filter(item=>item.kind!=='folder'),[entries]);
   const filteredEntries = useMemo(()=>entries.filter(item=>item.name.toLocaleLowerCase().includes(filter.toLocaleLowerCase())),[entries,filter]);
   const crumbs = path ? path.split('/').filter(Boolean) : [];
@@ -163,8 +229,24 @@ export default function Reader() {
   async function logout() { await fetch('/api/auth/logout',{method:'POST'}); router.refresh(); }
   function choose(result) { setSearchOpen(false);setSearch('');setResults([]);setMobileNav(false);result.kind==='folder'?loadFolder(result.path):openFile(result.path); }
   function openLinked(target, folder=false) { folder?loadFolder(target):openFile(target); }
-  function toggleHidden() { const next=!hidden;setHidden(next);loadFolder(path,true,next); }
-  function downloadCurrent() { if(!file)return;const a=document.createElement('a');if(file.kind==='image'){a.href=`/api/asset?path=${encodeURIComponent(file.path)}`}else{a.href=URL.createObjectURL(new Blob([file.content],{type:'text/plain;charset=utf-8'}))}a.download=file.name;a.click();if(file.kind!=='image')setTimeout(()=>URL.revokeObjectURL(a.href),1000); }
+  function toggleHidden() { const next=!hidden;setHidden(next);setNavChildren({});loadFolder(path,true,next);if(path)fetch(`/api/files?path=&hidden=${next}`,{cache:'no-store'}).then(r=>r.json()).then(data=>setRootEntries(data.entries||[])).catch(()=>{}); }
+  async function toggleNavFolder(folderPath) {
+    const isOpen=Boolean(navExpanded[folderPath]);
+    if(isOpen){setNavExpanded(old=>({...old,[folderPath]:false}));return}
+    if(!navChildren[folderPath]){
+      try{const response=await fetch(`/api/files?path=${encodeURIComponent(folderPath)}&hidden=${hidden}`,{cache:'no-store'});const data=await response.json();if(!response.ok)throw new Error(data.error);setNavChildren(old=>({...old,[folderPath]:data.entries||[]}))}catch(e){showToast(e.message||'Could not expand folder');return}
+    }
+    setNavExpanded(old=>({...old,[folderPath]:true}));
+  }
+  function renderLibraryEntry(item,depth=0){
+    if(item.kind==='folder'){
+      const isOpen=Boolean(navExpanded[item.path]);
+      return <div className="library-tree-node" key={item.path}><div className={`library-tree-row ${path===item.path||path.startsWith(item.path+'/')?'nav-current':''}`} style={{'--depth':`${depth*12}px`}}><button className="library-entry-button" onClick={()=>loadFolder(item.path)} title={item.path}><Folder size={15}/><span>{item.name}</span></button><button className="tree-expand" onClick={()=>toggleNavFolder(item.path)} title={isOpen?'Collapse folder':'Expand folder'}>{isOpen?<ChevronDown size={13}/>:<ChevronRight size={13}/>}</button></div>{isOpen&&(navChildren[item.path]||[]).map(child=>renderLibraryEntry(child,depth+1))}</div>;
+    }
+    const Icon=FILE_ICON[item.kind]||File;
+    return <button key={item.path} className={`library-file-link ${file?.path===item.path?'file-link-active':''}`} style={{'--depth':`${depth*12}px`}} onClick={()=>openFile(item.path)} title={item.path}><Icon size={14}/><span>{item.name}</span></button>;
+  }
+  function downloadCurrent() { if(!file)return;const a=document.createElement('a');if(file.kind==='markdown'||file.kind==='code'){a.href=URL.createObjectURL(new Blob([file.content],{type:'text/plain;charset=utf-8'}));setTimeout(()=>URL.revokeObjectURL(a.href),1000)}else a.href=`/api/raw?path=${encodeURIComponent(file.path)}`;a.download=file.name;a.click(); }
 
   return <div className="reader-shell" data-theme={theme}>
     <header className="topbar">
@@ -174,7 +256,7 @@ export default function Reader() {
       <div className="global-search-wrap">
         <Search size={17}/><input ref={searchRef} value={search} onFocus={()=>setSearchOpen(true)} onChange={e=>{setSearch(e.target.value);setSearchOpen(true)}} placeholder="Search your library…" aria-label="Search your files"/>
         {search?<button className="search-clear" onClick={()=>{setSearch('');setResults([]);searchRef.current?.focus()}} aria-label="Clear search"><X size={15}/></button>:<kbd><Command size={11}/> K</kbd>}
-        {searchOpen&&search.trim().length>1&&<div className="search-popover"><div className="popover-head"><span>{searching?'SEARCHING…':`${results.length}${results.length===120?'+':''} MATCHES`}</span><button onClick={()=>setSearchOpen(false)}><X size={14}/></button></div>{results.length?results.slice(0,12).map(item=><button className="search-result" key={item.path} onClick={()=>choose(item)}><span className={`file-icon ${item.kind}`}>{item.kind==='folder'?<Folder size={16}/>:item.kind==='markdown'?<FileText size={16}/>:<Code2 size={16}/>}</span><span className="result-copy"><b>{item.name}</b><small>{item.path}</small></span><ArrowRight size={14}/></button>):<div className="search-empty">{searching?'Finding matching files…':'No matching files found.'}</div>}<div className="popover-foot">Searches names across your library <span>ESC to close</span></div></div>}
+        {searchOpen&&search.trim().length>1&&<div className="search-popover"><div className="popover-head"><span>{searching?'SEARCHING…':`${results.length}${results.length===120?'+':''} MATCHES`}</span><button onClick={()=>setSearchOpen(false)}><X size={14}/></button></div>{results.length?results.slice(0,12).map(item=>{const Icon=item.kind==='folder'?Folder:(FILE_ICON[item.kind]||File);return <button className="search-result" key={item.path} onClick={()=>choose(item)}><span className={`file-icon ${item.kind}`}><Icon size={16}/></span><span className="result-copy"><b>{item.name}</b><small>{item.path}</small></span><ArrowRight size={14}/></button>}):<div className="search-empty">{searching?'Finding matching files…':'No matching files found.'}</div>}<div className="popover-foot">Searches names across your library <span>ESC to close</span></div></div>}
       </div>
       <div className="topbar-spacer"/>
       <LoginStatus/>
@@ -188,9 +270,8 @@ export default function Reader() {
         <div className="sidebar-topline"><span>YOUR WORKSPACE</span><button className="icon-button sidebar-collapse" onClick={()=>setSidebarOpen(!sidebarOpen)} title={sidebarOpen?'Collapse sidebar':'Expand sidebar'}>{sidebarOpen?<PanelLeftClose size={16}/>:<PanelLeftOpen size={16}/>}</button></div>
         <button className={`nav-link ${!path&&!file?'nav-active':''}`} onClick={()=>loadFolder('')}><Home size={17}/><span>All files</span><span className="nav-shortcut">⌘ 1</span></button>
         <button className="nav-link" onClick={()=>{setSearchOpen(true);setTimeout(()=>searchRef.current?.focus(),20)}}><Search size={17}/><span>Search</span><kbd>/</kbd></button>
-        <div className="side-section"><div className="section-label"><span>LIBRARY</span><span className="count-pill">{folders.length}</span></div>
-          {loading&&path===''?<div className="skeleton-nav"><i/><i/><i/></div>:folders.slice(0,18).map(folder=><button key={folder.path} className={`nav-link folder-nav ${path===folder.path||path.startsWith(folder.path+'/')?'nav-current':''}`} onClick={()=>loadFolder(folder.path)}><Folder size={16}/><span>{folder.name}</span><ChevronRight className="nav-arrow" size={14}/></button>)}
-          {folders.length>18&&<button className="nav-link muted-link" onClick={()=>loadFolder('')}><ChevronsUpDown size={15}/><span>View all folders</span></button>}
+        <div className="side-section"><div className="section-label"><span>LIBRARY</span><span className="count-pill">{rootEntries.length}</span></div>
+          {loading&&rootEntries.length===0?<div className="skeleton-nav"><i/><i/><i/></div>:rootEntries.length?rootEntries.map(item=>renderLibraryEntry(item)):<div className="library-empty">No viewable files found.</div>}
         </div>
         <div className="side-section recent-section"><div className="section-label"><span>RECENTLY OPENED</span><BookOpenText size={13}/></div>
           {recent.length?recent.slice(0,5).map(item=><button key={item} className="recent-link" onClick={()=>openFile(item)}><span className="recent-mark"><FileText size={14}/></span><span><b>{item.split('/').pop()}</b><small>{parentOf(item)||'Library'}</small></span></button>):<div className="recent-empty">Files you open will appear here.</div>}
@@ -222,10 +303,10 @@ export default function Reader() {
           </section>
           <footer className="page-footer"><span>HOME BOT LIBRARY <i>✦</i> MADE FOR YOUR DESK</span><span>READ-ONLY BY DESIGN</span></footer>
         </>:<section className="reader-view">
-          <div className="document-toolbar"><div className={`document-kind ${file.kind}`}><span>{file.kind==='markdown'?<FileText size={15}/>:file.kind==='image'?<FileImage size={15}/>:<Code2 size={15}/>}</span>{file.kind==='markdown'?'MARKDOWN FILE':file.kind==='image'?'IMAGE PREVIEW':'SOURCE FILE'}<i>·</i>{(langByExt[ext(file.name)]||ext(file.name).replace('.','')||'text').toUpperCase()}</div><div className="document-tools"><span className="file-size">{niceBytes(file.size)}</span>{file.kind==='markdown'&&<div className="segmented-control"><button className={!sourceMode?'selected':''} onClick={()=>setSourceMode(false)}>Read</button><button className={sourceMode?'selected':''} onClick={()=>setSourceMode(true)}>Source</button></div>}{file.kind!=='image'&&<button className="tool-button" onClick={()=>copy(file.content,'File content copied')} title="Copy file contents"><Copy size={16}/><span>Copy</span></button>}<button className="tool-button" onClick={downloadCurrent} title="Download this file"><ArrowDownToLine size={16}/><span>Save</span></button></div></div>
+          <div className="document-toolbar"><div className={`document-kind ${file.kind}`}><span>{file.kind==='markdown'?<FileText size={15}/>:file.kind==='image'?<FileImage size={15}/>:file.kind==='code'?<Code2 size={15}/>:<File size={15}/>}</span>{file.kind==='markdown'?'MARKDOWN FILE':file.kind==='image'?'IMAGE PREVIEW':file.kind==='code'?'SOURCE FILE':'FILE PREVIEW'}<i>·</i>{(langByExt[ext(file.name)]||ext(file.name).replace('.','')||'file').toUpperCase()}</div><div className="document-tools"><span className="file-size">{niceBytes(file.size)}</span>{file.kind==='markdown'&&<div className="segmented-control"><button className={!sourceMode?'selected':''} onClick={()=>setSourceMode(false)}>Read</button><button className={sourceMode?'selected':''} onClick={()=>setSourceMode(true)}>Source</button></div>}{['code','markdown'].includes(file.kind)&&<button className="tool-button" onClick={()=>copy(file.content,'File content copied')} title="Copy file contents"><Copy size={16}/><span>Copy</span></button>}<button className="tool-button" onClick={downloadCurrent} title="Download this file"><ArrowDownToLine size={16}/><span>Save</span></button></div></div>
           <div className={`document-paper ${file.kind==='code'||sourceMode?'paper-code':''}`}>
-            <div className="document-title"><div className="doc-title-icon">{file.kind==='markdown'?<FileText size={20}/>:<Code2 size={20}/>}</div><div><div className="doc-overline">{parentOf(file.path)||'LIBRARY'} <span>↗</span></div><h1>{file.name}</h1></div><button className="icon-button doc-copy" title="Copy file path" onClick={()=>copy(file.path,'Path copied')}><Copy size={16}/></button></div>
-            {loading?<div className="doc-loading"><i/><i/><i/><i/><i/></div>:file.kind==='image'?<div className="standalone-image"><img src={`/api/asset?path=${encodeURIComponent(file.path)}`} alt={file.name}/><span>{file.name} <i>·</i> {niceBytes(file.size)}</span></div>:file.kind==='markdown'&&!sourceMode?<Preview file={file} onOpenFile={openLinked}/>:<CodeViewer content={file.content} filename={file.name}/>}
+            <div className="document-title"><div className={`doc-title-icon ${file.kind}`}>{file.kind==='markdown'?<FileText size={20}/>:file.kind==='image'?<FileImage size={20}/>:file.kind==='code'?<Code2 size={20}/>:<File size={20}/>}</div><div><div className="doc-overline">{parentOf(file.path)||'LIBRARY'} <span>↗</span></div><h1>{file.name}</h1></div><button className="icon-button doc-copy" title="Copy file path" onClick={()=>copy(file.path,'Path copied')}><Copy size={16}/></button></div>
+            {loading?<div className="doc-loading"><i/><i/><i/><i/><i/></div>:file.kind==='image'?<div className="standalone-image"><img src={`/api/asset?path=${encodeURIComponent(file.path)}`} alt={file.name}/><span>{file.name} <i>·</i> {niceBytes(file.size)}</span></div>:file.kind==='markdown'?(sourceMode?<CodeViewer content={file.content} filename={file.name}/>:<Preview file={file} onOpenFile={openLinked} theme={theme}/>):file.kind==='code'&&!['.html','.htm','.csv','.tsv'].includes(ext(file.name))?<CodeViewer content={file.content} filename={file.name}/>:<UniversalViewer file={file}/>}
             <div className="document-end"><span/><small>END OF FILE</small><span/></div>
           </div>
           <footer className="page-footer"><span>{file.path}</span><span>READ-ONLY BY DESIGN</span></footer>

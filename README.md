@@ -5,8 +5,9 @@ A private, read-only file library for browsing Markdown, code, configuration, te
 ## Features
 
 - Browse folders on demand and search names across the mounted library.
-- Read Markdown with tables, task lists, local images, links, and syntax-highlighted code blocks.
-- Read common source and configuration files with syntax highlighting; preview common image formats.
+- Read Markdown with tables, task lists, local images, links, syntax-highlighted code blocks, and Mermaid diagrams.
+- Read common source and configuration files with syntax highlighting; preview images, PDFs, HTML, CSV/TSV, audio, and video in their native viewers.
+- Browse other file types and download them even when the browser cannot render them natively.
 - Copy or download files, switch between light and dark themes, and revisit recently opened files.
 - Sign in with a shared passphrase before the file APIs are available.
 - The source folder is mounted read-only. The app has no file write or delete operations.
@@ -69,7 +70,7 @@ Install `homebot-root.crt` in the trusted root certificate store on each browser
 
 ## Supported previews
 
-Markdown (`.md`, `.mdx`, `.rst`, and related formats), common programming and configuration languages, diffs, and common image types. Text previews are limited to 2 MB and image previews to 12 MB. Generated and dependency folders such as `.git`, `node_modules`, `dist`, and `build` are skipped. Hidden files can be shown from the interface.
+Markdown (`.md`, `.mdx`, `.rst`, and related formats), Mermaid diagrams, common programming and configuration languages, diffs, images, PDFs, HTML, CSV/TSV, audio, and video. Text previews are limited to 2 MB and inline image previews to 12 MB. Other files remain visible with size information and a download action. Generated and dependency folders such as `.git`, `node_modules`, `dist`, and `build` are skipped. Hidden files can be shown from the interface.
 
 ## Security notes
 
