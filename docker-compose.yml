@@ -1,0 +1,39 @@
+name: ignis-docker
+
+services:
+  reader:
+    build: .
+    container_name: homebot-reader
+    environment:
+      DOCS_ROOT: /docs
+      DOCS_PASSWORD: ${DOCS_PASSWORD:?Add DOCS_PASSWORD to .env}
+      AUTH_SECRET: ${AUTH_SECRET:?Add AUTH_SECRET to .env}
+    volumes:
+      - /home/w1:/docs:ro
+    expose:
+      - "3000"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 35s
+
+  caddy:
+    image: caddy:2
+    container_name: ignis-caddy
+    ports:
+      - "18443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      reader:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  caddy-data:
+  caddy-config:

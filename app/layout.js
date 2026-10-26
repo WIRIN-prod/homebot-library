@@ -1,0 +1,17 @@
+import './globals.css';
+
+export const metadata = {
+  title: 'Homebot Library',
+  description: 'A quiet, fast reader for your local files.',
+  icons: { icon: '/icon.svg' },
+};
+
+export const viewport = {
+  width: 'device-width',
+  initialScale: 1,
+  themeColor: '#f5f6f8',
+};
+
+export default function RootLayout({ children }) {
+  return <html lang="en"><body>{children}</body></html>;
+}

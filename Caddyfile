@@ -1,0 +1,8 @@
+{
+	auto_https disable_redirects
+}
+
+https://{$IGNIS_HOST:homebot.local}:443 {
+	tls internal
+	reverse_proxy reader:3000
+}

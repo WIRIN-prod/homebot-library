@@ -1,0 +1,29 @@
+{
+  "name": "homebot-reader",
+  "version": "1.0.0",
+  "description": "A private Next.js browser for local Markdown, source, text and image files.",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/WIRIN-prod/homebot-library.git"
+  },
+  "keywords": ["nextjs", "file-browser", "markdown", "self-hosted", "docker"],
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start -H 0.0.0.0"
+  },
+  "engines": {
+    "node": ">=20.9"
+  },
+  "dependencies": {
+    "highlight.js": "11.12.0",
+    "lucide-react": "1.61.0",
+    "next": "16.4.3",
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "react-markdown": "10.1.0",
+    "rehype-highlight": "7.0.2",
+    "remark-gfm": "4.0.1"
+  }
+}
