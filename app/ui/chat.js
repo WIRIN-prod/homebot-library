@@ -1,93 +1,14 @@
 'use client';
 
-// Chats with Claude and Codex: the sidebar list, starting one, and the conversation itself.
+// One conversation with Claude or Codex: an open session, or a past chat you are reading.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeHighlight from 'rehype-highlight';
-import { ArrowUp, ChevronLeft, FileText, Files as FilesIcon, Square } from 'lucide-react';
-import { applyEvent, chatApi, eventsUrl, libraryPath, linkTarget, MODES, PROVIDERS, shownChats } from '../../lib/chat';
-import { STATE_LABEL } from '../../lib/terminal/agents';
-import { wantsHiddenUpdates } from './agents';
+import { ArrowUp, ChevronLeft, FileText, Files as FilesIcon, RotateCcw, Square } from 'lucide-react';
+import { agentApi, applyEvent, eventsUrl, libraryPath, linkTarget, MODES, PROVIDERS } from '../../lib/chat';
 
-export function useChats() {
-  const [state, setState] = useState({ chats: [], loaded: false, error: '' });
-  const refresh = useCallback(async () => {
-    try {
-      const { chats, errors } = await chatApi();
-      setState({ chats, loaded: true, error: errors.join(' · ') });
-    } catch (e) { setState((old) => ({ ...old, error: e.message })); }
-  }, []);
-  useEffect(() => {
-    let timer, gone = false;
-    const tick = async () => {
-      if (!document.hidden || wantsHiddenUpdates()) await refresh();
-      if (!gone) timer = setTimeout(tick, 3000);
-    };
-    tick();
-    return () => { gone = true; clearTimeout(timer); };
-  }, [refresh]);
-  return { ...state, refresh };
-}
-
-const DOT = { needs: 'asking', working: 'running', done: 'finished' };
 const folderName = (p) => p.split('/').filter(Boolean).pop() || p;
-
-export function ChatList({ chats, loaded, error, active, onOpen }) {
-  const [all, setAll] = useState(false);
-  const shown = shownChats(chats, active, all);
-  return <>
-    {error && <div className="session-note" role="alert">{error}</div>}
-    {!loaded && !error && <div className="skeleton-nav"><i/><i/></div>}
-    {loaded && !chats.length && <div className="session-note">No chats yet.</div>}
-    {shown.map((c) => <button key={c.id} className={`agent-row chat-row ${active === c.id ? 'agent-current' : ''}`} onClick={() => onOpen(c.id)} title={c.cwd}>
-      <span className={`session-dot ${DOT[c.state] || ''}`}/>
-      <span className="session-copy">
-        <b>{c.title}</b>
-        <small>{PROVIDERS[c.provider]} · {folderName(c.cwd)}{c.state !== 'idle' && <> · <em className={c.state === 'needs' ? 'blocked' : ''}>{STATE_LABEL[c.state === 'needs' ? 'blocked' : c.state]}</em></>}</small>
-      </span>
-    </button>)}
-    {chats.length > shown.length && <button className="agent-allow" onClick={() => setAll(true)}>Show all {chats.length}</button>}
-  </>;
-}
-
-export function NewChat({ cwd, folders, onStarted, onBack }) {
-  const [provider, setProvider] = useState('claude');
-  const [folder, setFolder] = useState(cwd);
-  const [mode, setMode] = useState('ask');
-  const [model, setModel] = useState('');
-  const [text, setText] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  useEffect(() => { setFolder(cwd); }, [cwd]);
-  useEffect(() => { try { setProvider(localStorage.getItem('homebot-provider') || 'claude'); } catch {} }, []);
-  async function start(e) {
-    e.preventDefault();
-    setBusy(true); setError('');
-    try {
-      try { localStorage.setItem('homebot-provider', provider); } catch {}
-      const { id } = await chatApi('', { provider, cwd: folder.trim(), mode, model: model.trim(), text });
-      onStarted(id);
-    } catch (err) { setError(err.message); setBusy(false); }
-  }
-  return <section className="chat-pane" aria-label="New chat">
-    <header className="chat-head"><button className="icon-button chat-back" onClick={onBack} aria-label="Back to files"><ChevronLeft size={17}/></button><div className="chat-title"><b>New chat</b></div></header>
-    <form className="chat-new" onSubmit={start}>
-      <div className="chat-pick" role="radiogroup" aria-label="Agent">
-        {Object.entries(PROVIDERS).map(([key, name]) => <button type="button" key={key} role="radio" aria-checked={provider === key} onClick={() => setProvider(key)}>{name}</button>)}
-      </div>
-      <label>Folder<input value={folder} onChange={(e) => setFolder(e.target.value)} list="chat-folders" spellCheck={false} required/></label>
-      <datalist id="chat-folders">{folders.map((f) => <option key={f} value={f}/>)}</datalist>
-      <div className="chat-new-row">
-        <label>Permissions<select value={mode} onChange={(e) => setMode(e.target.value)}>{MODES.map(([k, n]) => <option key={k} value={k}>{n}</option>)}</select></label>
-        <label>Model<input value={model} onChange={(e) => setModel(e.target.value)} placeholder="default" spellCheck={false}/></label>
-      </div>
-      <label>Message<textarea value={text} onChange={(e) => setText(e.target.value)} rows={5} autoFocus required/></label>
-      {error && <p className="chat-error" role="alert">{error}</p>}
-      <button className="chat-start" disabled={busy || !text.trim()}>{busy ? 'Starting…' : 'Start chat'}</button>
-    </form>
-  </section>;
-}
 
 // agent text is untrusted: no raw HTML (react-markdown's default), and images stay links so nothing is fetched by itself
 const markdownFor = (link) => ({
@@ -142,41 +63,52 @@ function Ask({ ask, onAnswer }) {
   </div>;
 }
 
-export default function ChatPane({ id, chat, hostRoot, onOpenFile, onBack, onShowFiles, refresh }) {
+// session: an open one (you can write), or null for a past chat; past: that chat's details when known
+export default function ChatPane({ session, chatId, past, hostRoot, onOpenFile, onBack, onShowFiles, onReopen, refresh }) {
   const [view, setView] = useState(null);
+  const [started, setStarted] = useState('');
   const [error, setError] = useState('');
   const [offline, setOffline] = useState(false);
   const [text, setText] = useState('');
-  const [mode, setMode] = useState('');
-  const [sending, setSending] = useState(false);
+  const [sending, setSending] = useState('');
   const scroller = useRef(null);
   const stick = useRef(true);
+  const id = session?.chat || started || chatId || '';
+  const provider = session?.provider || id.split(':')[0];
+  const cwd = session?.cwd || past?.cwd || '';
 
   useEffect(() => {
+    if (!id) return;
     const source = new EventSource(eventsUrl(id));
-    source.onmessage = (m) => { setOffline(false); setView((old) => applyEvent(old, JSON.parse(m.data))); };
+    source.onmessage = (m) => { setOffline(false); setSending(''); setView((old) => applyEvent(old, JSON.parse(m.data))); };
     source.onerror = () => setOffline(true); // it retries by itself, and a fresh snapshot follows
     return () => source.close();
   }, [id]);
   useEffect(() => { refresh(); }, [view?.state, view?.asks.length, refresh]); // the sidebar says the same as the chat, at once
-  useEffect(() => { const el = scroller.current; if (el && stick.current) el.scrollTop = el.scrollHeight; }, [view]);
+  useEffect(() => { const el = scroller.current; if (el && stick.current) el.scrollTop = el.scrollHeight; }, [view, sending]);
 
   const act = async (path, body) => {
     setError('');
-    try { await chatApi(`/${id}/${path}`, body); return true; } catch (e) { setError(e.message); return false; }
+    try { return (await agentApi(path, body)) || true; } catch (e) { setError(e.message); return false; }
   };
-  const busy = view?.state === 'working' || !!view?.asks.length;
+  const busy = !!sending || view?.state === 'working' || !!view?.asks.length;
+  const stop = () => id && act(`chats/${id}/stop`, {});
   async function send() {
-    if (!text.trim() || busy || sending) return;
-    setSending(true); stick.current = true;
-    if (await act('send', { text, ...(mode ? { mode } : {}) })) setText('');
-    setSending(false);
+    const message = text;
+    if (!message.trim() || busy) return;
+    stick.current = true; setSending(message); setText('');
+    const sent = await act(`sessions/${session.id}/send`, { text: message });
+    if (!sent) { setText(message); setSending(''); return; }
+    setStarted(sent.chat);
+    if (view) setSending(''); // already listening: the message arrives as an event
+    refresh();
   }
-  const openFile = (file) => { const rel = libraryPath(hostRoot, file, chat?.cwd); return rel && (() => onOpenFile(rel)); };
+  const change = async (fields) => { if (await act(`sessions/${session.id}`, fields)) refresh(); };
+  const openFile = (file) => { const rel = libraryPath(hostRoot, file, cwd); return rel && (() => onOpenFile(rel)); };
 
   const links = useRef(null);
   links.current = (href) => {
-    const { url, file } = linkTarget(hostRoot, href, chat?.cwd);
+    const { url, file } = linkTarget(hostRoot, href, cwd);
     return file ? { open: () => onOpenFile(file) } : { url };
   };
   const markdown = useMemo(() => markdownFor((href) => links.current(href)), []);
@@ -184,33 +116,38 @@ export default function ChatPane({ id, chat, hostRoot, onOpenFile, onBack, onSho
   return <section className="chat-pane" aria-label="Chat">
     <header className="chat-head">
       <button className="icon-button chat-back" onClick={onBack} aria-label="Back to files"><ChevronLeft size={17}/></button>
-      <div className="chat-title"><b>{chat?.title || 'Chat'}</b><small>{PROVIDERS[id.split(':')[0]]}{chat?.cwd && ` · ${libraryPath(hostRoot, chat.cwd) ?? chat.cwd}`}</small></div>
-      <select aria-label="Permissions" value={mode || view?.mode || 'ask'} onChange={(e) => setMode(e.target.value)} title="Applies from your next message">{MODES.map(([k, n]) => <option key={k} value={k}>{n}</option>)}</select>
+      <div className="chat-title"><b>{session?.name || past?.title || 'Past chat'}</b><small>{PROVIDERS[provider]}{cwd && ` · ${libraryPath(hostRoot, cwd) ?? cwd}`}</small></div>
+      {session && <select aria-label="Permissions" value={session.mode} onChange={(e) => change({ mode: e.target.value })} title="Applies from your next message">{MODES.map(([k, n]) => <option key={k} value={k}>{n}</option>)}</select>}
       {onShowFiles && <button className="icon-button chat-files" onClick={onShowFiles} aria-label="Show files" title="Show files beside the chat"><FilesIcon size={16}/></button>}
     </header>
     {offline && <div className="chat-banner" role="status">Reconnecting…</div>}
     <div className="chat-scroll" ref={scroller} onScroll={(e) => { const el = e.currentTarget; stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; }}>
       <div className="chat-column">
-        {!view && <div className="skeleton-nav"><i/><i/><i/></div>}
+        {id && !view && !sending && <div className="skeleton-nav"><i/><i/><i/></div>}
+        {!id && !sending && <div className="chat-empty">
+          <b>{PROVIDERS[provider]} is ready in {libraryPath(hostRoot, cwd) || cwd}</b>
+          <label>Model<input defaultValue={session?.model} onBlur={(e) => change({ model: e.target.value.trim() })} placeholder="default" spellCheck={false}/></label>
+        </div>}
         {view?.items.map((item) => <Item key={item.id} item={item} onFile={openFile} markdown={markdown}/>)}
-        {view?.state === 'working' && !view.asks.length && <div className="msg-working" role="status"><i/><i/><i/><span>Working</span></div>}
+        {sending && <div className="msg-user">{sending}</div>}
+        {(sending || view?.state === 'working') && !view?.asks.length && <div className="msg-working" role="status"><i/><i/><i/><span>Working</span></div>}
       </div>
     </div>
     <div className="chat-foot">
       <div className="chat-column">
-        {view?.asks.map((ask) => <Ask key={ask.id} ask={ask} onAnswer={(reply) => act('answer', { askId: ask.id, ...reply })}/>)}
+        {view?.asks.map((ask) => <Ask key={ask.id} ask={ask} onAnswer={(reply) => act(`chats/${id}/answer`, { askId: ask.id, ...reply })}/>)}
         {error && <p className="chat-error" role="alert">{error}</p>}
-        <div className="composer">
-          <textarea value={text} rows={Math.min(8, text.split('\n').length)} aria-label="Message" placeholder={busy ? 'Next message…' : 'Message…'}
+        {session ? <div className="composer">
+          <textarea value={text} rows={Math.min(8, text.split('\n').length)} aria-label="Message" autoFocus={!session.chat} placeholder={busy ? 'Next message…' : 'Message…'}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => {
               // on a phone Enter makes a new line; the button sends
               if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && !matchMedia('(pointer: coarse)').matches) { e.preventDefault(); send(); }
-              if (e.key === 'Escape' && busy) act('stop', {});
+              if (e.key === 'Escape' && busy) stop();
             }}/>
-          {busy ? <button className="composer-stop" onClick={() => act('stop', {})} aria-label="Stop"><Square size={14}/></button>
-            : <button className="composer-send" onClick={send} disabled={!text.trim() || sending} aria-label="Send"><ArrowUp size={17}/></button>}
-        </div>
+          {busy ? <button className="composer-stop" onClick={stop} disabled={!id} aria-label="Stop"><Square size={14}/></button>
+            : <button className="composer-send" onClick={send} disabled={!text.trim()} aria-label="Send"><ArrowUp size={17}/></button>}
+        </div> : <button className="chat-start" onClick={onReopen}><RotateCcw size={14}/> Reopen as session</button>}
       </div>
     </div>
   </section>;

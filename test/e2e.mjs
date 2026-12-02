@@ -83,7 +83,7 @@ try {
   await check('sidebar lists sessions beside files', async () => {
     await page.goto(BASE);
     await side().getByRole('button', { name: /All files/ }).waitFor();
-    await side().getByRole('button', { name: 'Terminal', exact: true }).waitFor();
+    await side().getByRole('button', { name: 'New project' }).first().waitFor();
     await row('e2e').locator('.session-open').click();
     await page.locator('.xterm').waitFor();
     assert.equal(new URL(page.url()).searchParams.get('term'), 'e2e');
@@ -92,7 +92,8 @@ try {
   });
   await check('new, rename and close a session', async () => {
     await api('/tmux/api/sessions/made', 'DELETE'); await api('/tmux/api/sessions/renamed', 'DELETE');
-    await side().getByRole('button', { name: 'New session' }).click();
+    await side().getByRole('button', { name: 'New in No project' }).click();
+    await side().locator('.project-add').getByRole('button', { name: 'Terminal' }).click();
     const dialog = page.locator('dialog[open]');
     await dialog.getByLabel('Name').fill('made');
     await dialog.getByRole('button', { name: 'Start session' }).click();
@@ -243,7 +244,7 @@ try {
     await phone.close();
   });
   const enter = (name) => api(`/tmux/api/windows/${name}/0/keys`, 'POST', { keys: ['Enter'] });
-  const agents = () => side().locator('.agent-row');
+  const agents = () => side().locator('.session-row');
   await check('agent list, question indicator with Go, and notifications', async () => {
     for (const n of ['bot', 'e2e', 'other']) await api(`/tmux/api/sessions/${n}`, 'DELETE');
     await api('/tmux/api/sessions', 'POST', { name: 'e2e', cwd: DOCS });
@@ -278,7 +279,7 @@ try {
     await notice.filter({ hasText: 'finished' }).waitFor({ timeout: 15000 });
     await page.waitForFunction(() => window.__sent.includes('claude bot finished'), null, { timeout: 5000 });
     await notice.getByRole('button', { name: 'Dismiss' }).click();
-    await agents().filter({ hasText: 'bot' }).click();
+    await agents().filter({ hasText: 'bot' }).locator('.session-open').click();
     await page.waitForURL(/term=bot/);
     await shows(/All done/);
   });

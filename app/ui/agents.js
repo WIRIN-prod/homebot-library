@@ -2,9 +2,9 @@
 
 // Every agent on this server: the sidebar list, and telling you when one needs you or finishes.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Bell, BellOff, X } from 'lucide-react';
-import { agentNews, listAgents, STATE_LABEL } from '../../lib/terminal/agents';
-import { chatAgents } from '../../lib/chat';
+import { X } from 'lucide-react';
+import { agentNews, listAgents } from '../../lib/terminal/agents';
+import { agentsOf } from '../../lib/chat';
 
 const permission = () => (typeof window.Notification === 'undefined' ? 'unsupported' : window.Notification.permission);
 const headline = (n) => `${n.agent} ${n.label || n.session} ${n.kind === 'blocked' ? 'needs you' : 'finished'}`;
@@ -35,7 +35,7 @@ async function tellSystem(n, open) {
 }
 
 export function useAgents({ sessions, chats, loaded, term, onOpen }) {
-  const agents = useMemo(() => [...listAgents(sessions), ...chatAgents(chats)], [sessions, chats]);
+  const agents = useMemo(() => [...listAgents(sessions), ...agentsOf(chats)], [sessions, chats]);
   const [on, setOn] = useState(true);
   const [asked, setAsked] = useState('unsupported');
   const [notices, setNotices] = useState([]);
@@ -87,26 +87,6 @@ export function useAgents({ sessions, chats, loaded, term, onOpen }) {
   useEffect(() => { document.title = waiting ? `(${waiting}) Homebot Library` : 'Homebot Library'; }, [waiting]);
 
   return { agents, waiting, notices, dismiss, on, toggle, canAllow: on && asked === 'default', allow };
-}
-
-export function AgentSection({ agents: every, on, toggle, canAllow, allow, active, onOpen }) {
-  const agents = every.filter((a) => !a.chat); // chats have their own list
-  const waiting = agents.filter((a) => a.state === 'blocked').length;
-  return <div className="side-section">
-    <div className="section-label"><span>TERMINAL AGENTS</span><span className="section-tools">
-      {waiting > 0 && <span className="count-pill waiting">{waiting}</span>}
-      <button className="section-add" onClick={toggle} aria-label="Agent notifications" aria-pressed={on} title={on ? 'Notifications on' : 'Notifications off'}>{on ? <Bell size={13}/> : <BellOff size={13}/>}</button>
-    </span></div>
-    {!agents.length && <div className="session-note">No agents running.</div>}
-    {agents.map((a) => <button key={a.key} className={`agent-row ${active === a.session ? 'agent-current' : ''}`} onClick={() => onOpen(a)}>
-      <span className={`session-dot ${a.state === 'blocked' ? 'asking' : a.state === 'working' ? 'running' : a.state === 'done' ? 'finished' : ''}`}/>
-      <span className="session-copy">
-        <b>{a.agent} · {a.session}{a.windows > 1 ? ` › ${a.windowName}` : ''}</b>
-        <small><em className={a.state}>{STATE_LABEL[a.state]}</em>{a.line && ` · ${a.line}`}</small>
-      </span>
-    </button>)}
-    {canAllow && <button className="agent-allow" onClick={allow}>Also notify me outside this tab</button>}
-  </div>;
 }
 
 function Notice({ notice, onOpen, onDismiss }) {

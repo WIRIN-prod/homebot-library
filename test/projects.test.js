@@ -1,0 +1,38 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { blockedPath, skipInSearch } from '../lib/whole-disk.js';
+import { agentsOf, newProject, projectFor, relOf } from '../lib/chat.js';
+
+test('with the whole server mounted, kernel and device folders are never served', () => {
+  for (const p of ['proc', 'proc/1/environ', 'sys/kernel', 'dev/sda']) assert.equal(blockedPath('/', p), true, p);
+  for (const p of ['', 'home/w1', 'procurement', 'home/proc']) assert.equal(blockedPath('/', p), false, p);
+  assert.equal(blockedPath('/home/w1', 'dev/app.js'), false); // an ordinary folder called dev
+});
+
+test('searching the whole server skips the system folders at the top', () => {
+  assert.equal(skipInSearch('/', '', 'usr'), true);
+  assert.equal(skipInSearch('/', '', 'home'), false);
+  assert.equal(skipInSearch('/', 'home/w1', 'lib'), false);
+  assert.equal(skipInSearch('/home/w1', '', 'usr'), false);
+});
+
+test('a folder as the library sees it', () => {
+  assert.equal(relOf('/', '/'), '');
+  assert.equal(relOf('/', '/home/w1'), 'home/w1');
+  assert.equal(relOf('/home/w1/', '/home/w1'), '');
+  assert.equal(relOf('/home/w1', '/etc'), null);
+});
+
+test('the closest project holds a folder, and new ids never clash', () => {
+  const projects = [{ id: 'root', cwd: '/' }, { id: 'w1', cwd: '/home/w1' }, { id: 'none', cwd: '' }];
+  assert.equal(projectFor(projects, '/home/w1/app').id, 'w1');
+  assert.equal(projectFor(projects, '/home/w10').id, 'root');
+  assert.equal(projectFor([{ id: 'w1', cwd: '/home/w1' }], '/srv'), undefined);
+  assert.deepEqual(newProject([{ id: 'my-app' }], ' My App ', '/x'), { id: 'my-app-2', label: 'My App', cwd: '/x' });
+  assert.equal(newProject([], '—', '/x').id, 'project');
+});
+
+test('open chat sessions become agents for notices', () => {
+  assert.deepEqual(agentsOf([{ id: 's_1', provider: 'codex', name: 'planner', state: 'needs', line: 'rm?' }]),
+    [{ key: 's_1', session: 's_1', agent: 'Codex', label: 'planner', state: 'blocked', line: 'rm?', since: 'blocked', chat: true }]);
+});

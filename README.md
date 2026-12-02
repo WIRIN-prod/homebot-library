@@ -15,7 +15,12 @@ A private, read-only file library for browsing Markdown, code, configuration, te
 
 ## Chats
 
-Talk to Claude Code and Codex as chats beside your files: live replies, Allow/Deny buttons, questions, stop, and your past conversations from both. Homebot stores no conversations itself.
+Talk to Claude Code and Codex as chats beside your files: live replies, Allow/Deny buttons, questions and stop. Homebot stores no conversations itself.
+
+- **Projects** are folders. Make one from the folder you are browsing, or with **New project** and the folder browser. Opening a project shows its files.
+- **Sessions** (Claude, Codex or terminal) are opened in a project or a folder and stay until you close them. A chat's agent keeps running meanwhile.
+- **History** holds past conversations from both agents; any of them can be reopened as a session.
+- Projects and open sessions are kept in `~/.config/homebot/workspace.json`. On first start, tmuxlab's projects are copied there.
 
 The agents run on the host in a small service (`agents/`), outside Docker, using the sign-ins `claude` and `codex` already have there.
 
@@ -37,10 +42,10 @@ systemctl --user daemon-reload && systemctl --user enable --now homebot-agents
 
 Homebot also runs terminals on the server, through a [tmuxlab](https://github.com/WIRIN-prod/tmuxlab) server on the same machine:
 
-- A **Sessions** list in the sidebar: start, rename and close tmux sessions. They keep running when the page is closed.
-- **Open terminal here** on any folder, and a file beside a terminal on screens 1000px and wider. Drag the divider or focus it and use the arrow keys.
+- tmux sessions appear under their projects: start, rename, move and close them. They keep running when the page is closed.
+- **Terminal** on any folder, and a file beside a terminal on screens 1000px and wider. Drag the divider or focus it and use the arrow keys.
 - Drag to select and copy, right-click to paste, wheel or swipe to scroll history. Inside a terminal, Ctrl+K belongs to the shell; Ctrl+Shift+K searches.
-- An **Agents** list with who is working, done or needs you. A question shows above the terminal, with **Go** when it is in another window.
+- A session with an agent in it says who is working, done or needs you. A question shows above the terminal, with **Go** when it is in another window.
 - Notices when an agent needs you or finishes; the bell turns them off, and the browser can show them while you are in another tab. Nothing arrives once the page is closed.
 - **Tabs** for the sessions you have open (Alt+1–9, Alt+[ and Alt+]), and for the windows of a session.
 - On phones, a key bar under the terminal adds Esc, Tab, Ctrl, Alt, arrows, Paste and more. Ctrl and Alt apply to the next key you type.
@@ -64,7 +69,7 @@ To go back to the file reader alone: check out the previous commit and run `dock
 ## Requirements
 
 - Docker Engine and Docker Compose v2
-- A host directory to browse (the default is `/home/w1`)
+- A host directory to browse (the default is `/home/w1`). `DOCS_DIR=/` shows the whole server, read-only, except `/proc`, `/sys` and `/dev`. The reader runs as user id 1000, so anything that user can read, including keys and `.env` files, is then visible to whoever signs in
 - A local DNS or hosts-file entry for `homebot.local` pointing to the Docker host
 
 The Compose stack listens on port `18443` for HTTPS. Caddy creates a private local CA certificate, so clients must trust its root certificate to avoid browser certificate warnings. The first build downloads Node packages from npm.

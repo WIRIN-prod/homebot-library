@@ -9,7 +9,8 @@ Talk to Claude Code and Codex in Homebot as chats, beside your files. No termina
 - Claude runs through the Claude Agent SDK; Codex through `codex app-server`. Both use the host's existing sign-ins.
 - A small agent service (`agents/`, this repo) runs on the host, so rebuilding the web app does not stop a reply.
 - Homebot's Caddy sends `/agents/*` to it only for signed-in, same-origin requests, and adds a key the browser never sees.
-- One chat list for both. Past conversations come from each provider; Homebot stores none.
+- Sessions are grouped in projects (folders). A session stays open, and its agent running, until closed. Past conversations come from each provider and live under History; Homebot stores no conversation, only projects and open sessions.
+- Each project is the file viewer. New projects come from the folder you are in or a folder browser. The library can be the whole server, read-only (`DOCS_DIR=/`).
 - A small "Run command" terminal stays. The other terminal screens and tmuxlab go once chat does the job, on the user's word.
 
 ## Tested before design (2026-12-02)

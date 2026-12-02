@@ -3,7 +3,7 @@ self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const { key, session } = event.notification.data || {};
   event.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(([client]) => {
-    if (!client) return self.clients.openWindow(session ? `/?${/^(claude|codex):/.test(session) ? 'chat' : 'term'}=${encodeURIComponent(session)}` : '/');
+    if (!client) return self.clients.openWindow(session ? `/?${/^s_/.test(session) ? 's' : 'term'}=${encodeURIComponent(session)}` : '/');
     client.postMessage({ homebot: 'open', key });
     return client.focus();
   }));
