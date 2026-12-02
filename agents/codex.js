@@ -1,7 +1,7 @@
 // Codex through `codex app-server` (JSON-RPC over stdio), with the host's own `codex login`.
 import { spawn } from 'node:child_process';
 import readline from 'node:readline';
-import { clip } from './claude.js';
+import { clip, imageFiles } from './claude.js';
 
 const POLICY = { ask: { approvalPolicy: 'untrusted', sandbox: 'workspace-write' }, edits: { approvalPolicy: 'on-request', sandbox: 'workspace-write' }, read: { approvalPolicy: 'on-request', sandbox: 'read-only' } };
 const STATUS = { inProgress: 'running', completed: 'ok', failed: 'error', declined: 'error' };
@@ -9,9 +9,11 @@ const STATUS = { inProgress: 'running', completed: 'ok', failed: 'error', declin
 export function codexItem(i) {
   if (i.type === 'userMessage') return { id: i.id, kind: 'user', text: i.content.map((c) => c.text || '').join('\n') };
   if (i.type === 'agentMessage' || i.type === 'plan') return { id: i.id, kind: 'assistant', text: i.text };
-  const tool = (name, summary, files = [], output = '', failed = false) => ({ id: i.id, kind: 'tool', name, summary: clip(summary, 300), files, status: failed ? 'error' : STATUS[i.status] || 'ok', output: clip(output) });
+  if (i.type === 'reasoning') { const text = (i.summary || []).join('\n\n'); return text.trim() ? { id: i.id, kind: 'thinking', text: clip(text) } : null; }
+  if (i.type === 'contextCompaction') return { id: i.id, kind: 'note', text: 'Conversation compacted' };
+  const tool = (name, summary, files = [], output = '', failed = false, diff = '') => ({ id: i.id, kind: 'tool', name, summary: clip(summary, 300), files, status: failed ? 'error' : STATUS[i.status] || 'ok', output: clip(output), ...(diff ? { diff: clip(diff, 8000) } : {}) });
   if (i.type === 'commandExecution') return tool('Run', i.command, [], i.aggregatedOutput || '', !!i.exitCode);
-  if (i.type === 'fileChange') return tool('Edit files', i.changes.map((c) => c.path).join(', '), i.changes.map((c) => c.path), i.changes.map((c) => c.diff).join('\n'));
+  if (i.type === 'fileChange') return tool('Edit files', i.changes.map((c) => c.path).join(', '), i.changes.map((c) => c.path), '', false, i.changes.map((c) => c.diff).join('\n'));
   if (i.type === 'mcpToolCall') return tool(`${i.server}: ${i.tool}`, JSON.stringify(i.arguments ?? {}), [], i.error?.message || '', !!i.error);
   if (i.type === 'webSearch') return tool('Web search', i.query || '');
   return null;
@@ -67,13 +69,36 @@ export function codexProvider(server = rpc()) {
       const { thread } = await server.call('thread/read', { threadId: id, includeTurns: true });
       return thread.turns.flatMap((t) => t.items.map(codexItem)).filter(Boolean);
     },
-    async open({ id, cwd, mode, model, emit, ask }) {
+    async catalog(cwd) {
+      const [{ data: models }, skills] = await Promise.all([server.call('model/list', {}), server.call('skills/list', { cwds: [cwd] }).catch(() => ({ data: [] }))]);
+      return {
+        models: [{ value: '', label: 'Default', efforts: (models.find((m) => m.isDefault)?.supportedReasoningEfforts || []).map((e) => e.reasoningEffort) },
+          ...models.filter((m) => !m.hidden).map((m) => ({ value: m.model, label: m.displayName, efforts: m.supportedReasoningEfforts.map((e) => e.reasoningEffort) }))],
+        commands: [{ insert: '/compact', name: '/compact', description: 'Summarise the conversation to free context' },
+          ...(skills.data || []).flatMap((d) => d.skills).filter((s) => s.enabled).map((s) => ({ insert: `$${s.name} `, name: `$${s.name}`, description: s.shortDescription || s.description }))],
+      };
+    },
+    async reload(cwd) {
+      await Promise.all([server.call('config/mcpServer/reload', undefined), server.call('skills/list', { cwds: [cwd], forceReload: true })].map((p) => p.catch(() => {})));
+    },
+    async fork(id, before) {
+      let lastTurnId;
+      if (before) {
+        const { thread } = await server.call('thread/read', { threadId: id, includeTurns: true });
+        const at = thread.turns.findIndex((t) => t.items.some((i) => i.id === before));
+        if (at < 0) throw Object.assign(new Error('That message is no longer in the conversation.'), { status: 404 });
+        if (at === 0) return '';
+        lastTurnId = thread.turns[at - 1].id;
+      }
+      return (await server.call('thread/fork', { threadId: id, excludeTurns: true, ...(lastTurnId ? { lastTurnId } : {}) })).thread.id;
+    },
+    async open({ id, cwd, mode, model, effort, emit, ask }) {
       const params = { ...POLICY[mode], ...(model ? { model } : {}) };
       const opened = await (id ? server.call('thread/resume', { threadId: id, ...params, excludeTurns: true }) : server.call('thread/start', { cwd, ...params }))
         .catch((e) => { throw /active writer/.test(e.message) ? new Error('This conversation is open somewhere else, such as a terminal. Close it there first.') : e; });
       const threadId = opened.thread.id;
       const seen = new Map(), asking = new AbortController();
-      let turnId = '', trouble = '';
+      let turnId = '', trouble = '', usage = null;
       const item = (raw) => { const it = codexItem(raw); if (it) { seen.set(it.id, it); emit({ type: 'item', item: it }); } };
       server.threads.set(threadId, {
         closed: (why) => emit({ type: 'closed', error: why }),
@@ -82,6 +107,7 @@ export function codexProvider(server = rpc()) {
           if (method === 'error' && !p.willRetry) trouble = p.error?.message || '';
           if (method === 'item/started' || method === 'item/completed') item(p.item);
           if (method === 'item/agentMessage/delta') emit({ type: 'delta', id: p.itemId, text: p.delta });
+          if (method === 'thread/tokenUsage/updated') usage = p.tokenUsage;
           if (method === 'turn/completed') {
             if (p.turn.status === 'interrupted') emit({ type: 'item', item: { id: `n:${p.turn.id}`, kind: 'note', text: 'Stopped' } });
             if (p.turn.status === 'failed') emit({ type: 'item', item: { id: `n:${p.turn.id}`, kind: 'note', text: p.turn.error?.message || trouble || 'Codex could not finish.' } });
@@ -104,11 +130,25 @@ export function codexProvider(server = rpc()) {
         },
       });
       emit({ type: 'id', id: threadId });
+      const compact = () => server.call('thread/compact/start', { threadId });
       return {
-        send(text) {
+        send(text, files) {
           emit({ type: 'state', state: 'working' });
-          server.call('turn/start', { threadId, input: [{ type: 'text', text, text_elements: [] }] })
-            .catch((e) => { emit({ type: 'item', item: { id: `n:${Date.now()}`, kind: 'note', text: e.message } }); emit({ type: 'state', state: 'idle' }); });
+          const failed = (e) => { emit({ type: 'item', item: { id: `n:${Date.now()}`, kind: 'note', text: e.message } }); emit({ type: 'state', state: 'idle' }); };
+          if (text.trim() === '/compact') return void compact().then(() => emit({ type: 'state', state: 'idle' }), failed);
+          server.call('turn/start', { threadId, summary: 'auto', ...(model ? { model } : {}), ...(effort ? { effort } : {}),
+            input: [{ type: 'text', text, text_elements: [] }, ...imageFiles(files).map((p) => ({ type: 'localImage', path: p }))] }).catch(failed);
+        },
+        async control(action) {
+          if (action === 'context') {
+            if (!usage?.modelContextWindow) return null; // known after the first reply of this process
+            const used = usage.last.totalTokens, max = usage.modelContextWindow;
+            return { used, max, percent: Math.round((used / max) * 100), parts: [] };
+          }
+          if (action === 'mcp') return (await server.call('mcpServerStatus/list', { threadId, detail: 'toolsAndAuthOnly' })).data
+            .map((s) => ({ name: s.name, status: s.runtimeStatus || s.authStatus, tools: Object.keys(s.tools || {}).length, error: s.toolsError || '', canControl: false }));
+          if (action === 'compact') { await compact(); return null; }
+          throw Object.assign(new Error('That is not supported by Codex.'), { status: 400 });
         },
         stop: () => server.call('turn/interrupt', { threadId, turnId }).catch(() => {}),
         close() { asking.abort(); server.threads.delete(threadId); server.call('thread/unsubscribe', { threadId }).catch(() => {}); },

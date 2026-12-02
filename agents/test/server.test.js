@@ -65,10 +65,10 @@ test('a chat asks before acting, waits for the answer, then finishes', async (t)
   let view = await s.watch(id, (v) => v.asks.length);
   assert.equal(view.asks[0].kind, 'permission');
   assert.equal((await s.call('/api/workspace')).body.sessions.find((x) => x.id === sid).state, 'needs');
-  assert.equal((await s.call(`/api/sessions/${sid}/send`, { text: 'again' })).status, 409); // still busy
+  assert.equal((await s.call(`/api/sessions/${sid}/send`, { text: 'again' })).body.queued, true); // still busy, so it waits its turn
   assert.equal((await s.call(`/api/chats/${id}/answer`, { askId: view.asks[0].id, decision: 'allow' })).status, 200);
-  view = await s.watch(id, (v) => v.state !== 'working' && !v.asks.length);
-  assert.deepEqual(texts(view), ['please run the tests', 'npm test', 'All done.']);
+  view = await s.watch(id, (v) => v.state !== 'working' && texts(v).includes('You said: again'));
+  assert.deepEqual(texts(view), ['please run the tests', 'npm test', 'All done.', 'again', 'You said: again']);
 });
 
 test('deny, stop, and follow-ups', async (t) => {
@@ -118,6 +118,6 @@ test('two messages at once to an old chat start one agent', async (t) => {
   const hub = createHub({ claude: slow });
   t.after(() => { first.close(); hub.close(); });
   const results = await Promise.allSettled([hub.send(id, 'wait one'), hub.send(id, 'wait two')]);
-  assert.deepEqual(results.map((r) => r.status).sort(), ['fulfilled', 'rejected']);
+  assert.deepEqual(results.map((r) => r.value?.queued).sort(), [false, true]); // the second waits
   assert.equal(opened, 1);
 });

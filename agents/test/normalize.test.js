@@ -26,7 +26,7 @@ test('Claude: a tool call becomes one step that finishes with its result', () =>
     { type: 'user', uuid: 'u4', message: { content: [{ type: 'tool_result', tool_use_id: 't2', content: 'boom', is_error: true }] } },
   ]);
   assert.deepEqual(items(events), [
-    { kind: 'tool', name: 'Edit', summary: '/home/x/a.js', files: ['/home/x/a.js'], status: 'ok', output: 'ok' },
+    { kind: 'tool', name: 'Edit', summary: '/home/x/a.js', files: ['/home/x/a.js'], status: 'ok', output: 'ok', diff: '- a\n+ b' },
     { kind: 'tool', name: 'Bash', summary: 'npm test', files: [], status: 'error', output: 'boom' },
   ]);
 });
@@ -48,6 +48,6 @@ test('Codex items map to the same shapes', () => {
   assert.deepEqual(codexItem({ type: 'commandExecution', id: '3', command: 'ls', status: 'completed', exitCode: 1, aggregatedOutput: 'no' }),
     { id: '3', kind: 'tool', name: 'Run', summary: 'ls', files: [], status: 'error', output: 'no' });
   assert.deepEqual(codexItem({ type: 'fileChange', id: '4', status: 'inProgress', changes: [{ path: '/a', diff: '+1' }, { path: '/b', diff: '-1' }] }),
-    { id: '4', kind: 'tool', name: 'Edit files', summary: '/a, /b', files: ['/a', '/b'], status: 'running', output: '+1\n-1' });
+    { id: '4', kind: 'tool', name: 'Edit files', summary: '/a, /b', files: ['/a', '/b'], status: 'running', output: '', diff: '+1\n-1' });
   assert.equal(codexItem({ type: 'reasoning', id: '5' }), null);
 });

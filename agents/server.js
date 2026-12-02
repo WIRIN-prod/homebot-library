@@ -10,7 +10,8 @@ import { claudeProvider } from './claude.js';
 import { codexProvider } from './codex.js';
 import { fakeProvider } from './fake.js';
 import { createWorkspace } from './workspace.js';
-import { fail, MODES } from './check.js';
+import { fail, isFolder, MODES } from './check.js';
+import { changes, findFiles, saveUpload, uploaded } from './folder.js';
 
 const digest = (s) => crypto.createHash('sha256').update(s).digest();
 
@@ -20,9 +21,18 @@ async function body(req) {
   try { return JSON.parse(text || '{}'); } catch { throw fail(400, 'Bad request.'); }
 }
 const message = (text) => { if (typeof text !== 'string' || !text.trim() || text.length > 100_000) throw fail(400, 'Write a message first.'); return text; };
+async function bytes(req, limit = 20_000_000) {
+  const parts = [];
+  let size = 0;
+  for await (const chunk of req) { size += chunk.length; if (size > limit) throw fail(413, 'Files can be up to 20 MB.'); parts.push(chunk); }
+  return Buffer.concat(parts);
+}
+const folder = (cwd) => { if (!isFolder(cwd)) throw fail(400, 'That folder does not exist.'); return cwd; };
+const UPLOADS = path.join(os.homedir(), 'homebot-uploads');
+const ACTIONS = ['context', 'mcp', 'mcpReconnect', 'mcpToggle', 'compact', 'rewind', 'stopTask'];
 const mode = (value) => { if (value !== undefined && !MODES.includes(value)) throw fail(400, 'Unknown permission setting.'); return value; };
 
-export function createServer({ hub, workspace, key }) {
+export function createServer({ hub, workspace, key, uploads = UPLOADS }) {
   if (!key || key.length < 16) throw new Error('AGENTS_KEY must be at least 16 characters.');
   const expected = digest(`Bearer ${key}`);
   const send = (res, status, data) => { res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(data)); };
@@ -33,21 +43,30 @@ export function createServer({ hub, workspace, key }) {
     const get = req.method === 'GET', post = req.method === 'POST';
     if (url.pathname === '/api/chats' && get) return send(res, 200, await hub.list()); // past conversations
     if (url.pathname === '/api/workspace' && get) return send(res, 200, workspace.view());
+    if (url.pathname === '/api/uploads' && post) {
+      const data = await bytes(req);
+      const file = saveUpload(uploads, url.searchParams.get('name') || 'file', data);
+      return send(res, 200, { path: file, size: data.length });
+    }
+    if (url.pathname === '/api/catalog' && get) return send(res, 200, await hub.catalog(url.searchParams.get('provider'), folder(url.searchParams.get('cwd'))));
+    if (url.pathname === '/api/files' && get) return send(res, 200, { files: await findFiles(folder(url.searchParams.get('cwd')), (url.searchParams.get('q') || '').slice(0, 200)) });
+    if (url.pathname === '/api/changes' && get) return send(res, 200, await changes(folder(url.searchParams.get('cwd'))));
     if (url.pathname === '/api/projects' && post) { workspace.saveProjects((await body(req)).projects); return send(res, 200, {}); }
     if (url.pathname === '/api/sessions' && post) {
       const b = await body(req);
       if (b.chat && !/^(claude|codex):[\w-]{1,100}$/.test(b.chat)) throw fail(400, 'Bad request.');
       return send(res, 200, { session: b.chat ? await workspace.reopen(b.chat) : workspace.createSession(b) });
     }
-    const session = url.pathname.match(/^\/api\/sessions\/(s_\w{1,40})(?:\/(send|close))?$/);
+    const session = url.pathname.match(/^\/api\/sessions\/(s_\w{1,40})(?:\/(send|close|fork))?$/);
     if (session && post) {
       const [, id, action] = session;
       const b = await body(req);
-      if (action === 'send') return send(res, 200, await workspace.send(id, message(b.text), mode(b.mode)));
+      if (action === 'send') return send(res, 200, await workspace.send(id, { text: message(b.text), mode: mode(b.mode), files: uploaded(uploads, b.files) }));
+      if (action === 'fork') return send(res, 200, { session: await workspace.fork(id, { before: b.before && String(b.before), side: !!b.side }) });
       if (action === 'close') { workspace.closeSession(id); return send(res, 200, {}); }
       return send(res, 200, { session: workspace.updateSession(id, b) });
     }
-    const m = url.pathname.match(/^\/api\/chats\/((?:claude|codex):[\w-]{1,100})\/(events|stop|answer)$/);
+    const m = url.pathname.match(/^\/api\/chats\/((?:claude|codex):[\w-]{1,100})\/(events|stop|answer|unqueue|restart|control)$/);
     if (!m) throw fail(404, 'Not found.');
     const [, id, action] = m;
     if (action === 'events' && get) {
@@ -63,7 +82,13 @@ export function createServer({ hub, workspace, key }) {
     }
     if (!post) throw fail(404, 'Not found.');
     const b = await body(req);
-    if (action === 'stop') hub.stop(id);
+    if (action === 'stop') return send(res, 200, hub.stop(id));
+    if (action === 'unqueue') hub.unqueue(id, String(b.queueId));
+    if (action === 'restart') await hub.restart(id);
+    if (action === 'control') {
+      if (!ACTIONS.includes(b.action)) throw fail(400, 'That is not supported.');
+      return send(res, 200, { result: await hub.control(id, b.action, b.args) ?? null });
+    }
     if (action === 'answer') {
       if (!['allow', 'always', 'deny'].includes(b.decision)) throw fail(400, 'Bad answer.');
       const answers = Object.fromEntries(Object.entries(b.answers || {}).filter(([, v]) => Array.isArray(v) && v.every((x) => typeof x === 'string')));
@@ -81,11 +106,12 @@ export function createServer({ hub, workspace, key }) {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const fake = process.env.AGENTS_FAKE === '1';
-  const hub = createHub(fake ? { claude: fakeProvider('claude'), codex: fakeProvider('codex') } : { claude: claudeProvider(), codex: codexProvider() });
+  const uploads = process.env.AGENTS_UPLOADS || UPLOADS;
+  const hub = createHub(fake ? { claude: fakeProvider('claude'), codex: fakeProvider('codex') } : { claude: claudeProvider(), codex: codexProvider() }, { uploads });
   const port = Number(process.env.AGENTS_PORT) || 7690;
   const workspace = createWorkspace({ hub,
     file: process.env.AGENTS_STATE || path.join(os.homedir(), '.config/homebot/workspace.json'),
     seed: process.env.AGENTS_SEED ?? path.join(os.homedir(), '.config/tmuxlab/projects.json') });
-  createServer({ hub, workspace, key: process.env.AGENTS_KEY }).listen(port, '127.0.0.1', () => console.log(`homebot-agents on 127.0.0.1:${port}${fake ? ' (stand-in agents)' : ''}`));
+  createServer({ hub, workspace, uploads, key: process.env.AGENTS_KEY }).listen(port, '127.0.0.1', () => console.log(`homebot-agents on 127.0.0.1:${port}${fake ? ' (stand-in agents)' : ''}`));
   for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { hub.close(); process.exit(0); });
 }

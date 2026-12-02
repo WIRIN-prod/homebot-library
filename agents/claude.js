@@ -1,17 +1,46 @@
 // Claude Code through the Claude Agent SDK, with the host's own sign-in, settings, skills and hooks.
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 
 export const clip = (s, n = 4000) => (s.length > n ? `${s.slice(0, n)}\n… (cut)` : s);
 const textOf = (content) => (typeof content === 'string' ? content : (content || []).map((c) => c.text || '').join('\n'));
 export const summarize = (input = {}) => clip(String(input.command || input.file_path || input.notebook_path || input.path || input.pattern || input.url || input.query || input.description || JSON.stringify(input)), 300);
-const PERMISSION = { ask: 'default', edits: 'acceptEdits', read: 'plan' };
+const PERMISSION = { ask: 'default', edits: 'acceptEdits', read: 'plan', auto: 'auto' };
+const IMAGES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' };
+// what the model can look at directly; every file's path is also in the message text
+export const imageFiles = (files = []) => files.filter((f) => IMAGES[path.extname(f).toLowerCase()] && (fs.statSync(f, { throwIfNoEntry: false })?.size ?? 0) <= 5_000_000);
+
+const lines = (sign, text) => (text ? String(text).split('\n').map((l) => `${sign} ${l}`) : []);
+function diffOf(name, input = {}) {
+  const edits = name === 'MultiEdit' ? input.edits || [] : name === 'Edit' ? [input] : name === 'Write' ? [{ new_string: input.content }] : [];
+  return clip(edits.flatMap((e) => [...lines('-', e.old_string), ...lines('+', e.new_string)]).join('\n'), 8000);
+}
+
+const COMPACTED = 'This session is being continued from a previous conversation';
+// slash commands and their output are stored as tagged text
+function command(text) {
+  const name = text.match(/<command-name>([^<]*)<\/command-name>/)?.[1];
+  if (name) return { kind: 'user', text: `${name} ${text.match(/<command-args>([\s\S]*?)<\/command-args>/)?.[1] || ''}`.trim() };
+  const out = text.match(/<local-command-stdout>([\s\S]*?)<\/local-command-stdout>/)?.[1]?.replace(/\x1b\[[\d;]*m/g, '').trim();
+  return out && out !== 'Compacted' ? { kind: 'note', text: clip(out) } : null;
+}
 
 // turns SDK messages (live or from history) into chat events
 export function claudeReader(emit) {
   const tools = new Map(), streamed = new Map(), blocks = new Map(); // tool id -> item; message id -> text item ids awaiting their final form
   let current = '';
   const item = (it) => emit({ type: 'item', item: it });
+  const tasks = new Map();
   return (m) => {
     if (m.parent_tool_use_id) return; // a subagent's own conversation
+    if (m.type === 'system') {
+      if (m.subtype === 'task_started' && !m.ambient && !m.skip_transcript) { const t = { id: `task:${m.task_id}`, kind: 'task', task: m.task_id, text: m.description, status: 'running', output: '' }; tasks.set(m.task_id, t); item(t); }
+      if (m.subtype === 'task_notification' && tasks.has(m.task_id)) item({ ...tasks.get(m.task_id), status: m.status === 'failed' ? 'error' : 'ok', output: clip(m.summary || m.status) });
+      if (m.subtype === 'compact_boundary') item({ id: `c:${m.uuid}`, kind: 'note', text: 'Conversation compacted' });
+      if (m.subtype === 'local_command_output') item({ id: `o:${m.uuid}`, kind: 'note', text: clip(m.content) });
+      return;
+    }
     if (m.type === 'stream_event') {
       const e = m.event;
       if (e.type === 'message_start') { current = e.message.id; blocks.clear(); }
@@ -27,9 +56,12 @@ export function claudeReader(emit) {
     const content = m.message?.content;
     if (m.type === 'assistant') {
       (content || []).forEach((c, i) => {
+        if (c.type === 'thinking' && c.thinking?.trim()) item({ id: `th:${m.uuid}:${i}`, kind: 'thinking', text: clip(c.thinking) });
         if (c.type === 'text' && c.text.trim()) item({ id: streamed.get(m.message.id)?.shift() || `t:${m.uuid}:${i}`, kind: 'assistant', text: c.text });
         if (c.type === 'tool_use') {
           const tool = { id: c.id, kind: 'tool', name: c.name, summary: summarize(c.input), files: [c.input?.file_path || c.input?.notebook_path].filter(Boolean), status: 'running', output: '' };
+          const diff = diffOf(c.name, c.input);
+          if (diff) tool.diff = diff;
           tools.set(c.id, tool);
           item(tool);
         }
@@ -43,7 +75,10 @@ export function claudeReader(emit) {
           tools.set(tool.id, tool);
           item(tool);
         }
-        if (c.type !== 'text' || m.isMeta || m.isSynthetic || c.text.startsWith('<')) return;
+        if (c.type !== 'text') return;
+        if (c.text.startsWith(COMPACTED)) return item({ id: `u:${m.uuid}:${i}`, kind: 'note', text: 'Conversation compacted' });
+        if (c.text.startsWith('<')) { const said = command(c.text); if (said) item({ id: `u:${m.uuid}:${i}`, ...said }); return; }
+        if (m.isMeta || m.isSynthetic) return;
         item(c.text.startsWith('[Request interrupted') ? { id: `u:${m.uuid}:${i}`, kind: 'note', text: 'Stopped' } : { id: `u:${m.uuid}:${i}`, kind: 'user', text: c.text });
       });
     }
@@ -52,6 +87,9 @@ export function claudeReader(emit) {
 
 export function claudeProvider(sdk) {
   const load = async () => sdk || (sdk = await import('@anthropic-ai/claude-agent-sdk'));
+  const base = (cwd) => ({ cwd, settingSources: ['user', 'project', 'local'], systemPrompt: { type: 'preset', preset: 'claude_code' } });
+  // the history id of the message before `itemId`'s, '' when there is none
+  const uuidOf = (itemId) => String(itemId).split(':')[1] || '';
   return {
     async list() {
       const { listSessions } = await load();
@@ -65,9 +103,36 @@ export function claudeProvider(sdk) {
       for (const m of await getSessionMessages(id)) read(m);
       return [...items.values()];
     },
-    async open({ id, cwd, mode, model, emit, ask }) {
+    // asks a process that is never sent a message what it offers in this folder
+    async catalog(cwd) {
       const { query } = await load();
-      const queue = []; let wake = null, closed = false, sent = 0;
+      let end;
+      async function* silent() { await new Promise((r) => { end = r; }); }
+      const q = query({ prompt: silent(), options: base(cwd) });
+      const timer = setTimeout(() => q.close?.(), 60_000);
+      try {
+        const [models, commands] = await Promise.all([q.supportedModels(), q.supportedCommands()]);
+        return {
+          models: models.map((m) => ({ value: m.value === 'default' ? '' : m.value, label: m.displayName, efforts: m.supportedEffortLevels || [] })),
+          commands: commands.map((c) => ({ insert: `/${c.name} `, name: `/${c.name}`, description: c.description || '' })),
+        };
+      } finally { clearTimeout(timer); end?.(); q.close?.(); }
+    },
+    async fork(id, before, cwd) {
+      const { forkSession, getSessionMessages } = await load();
+      let upTo;
+      if (before) {
+        const messages = await getSessionMessages(id);
+        const at = messages.findIndex((m) => m.uuid === uuidOf(before));
+        if (at < 0) throw Object.assign(new Error('That message is no longer in the conversation.'), { status: 404 });
+        if (at === 0) return '';
+        upTo = messages[at - 1].uuid;
+      }
+      return (await forkSession(id, { dir: cwd, ...(upTo ? { upToMessageId: upTo } : {}) })).sessionId;
+    },
+    async open({ id, cwd, mode, model, effort, uploads, emit, ask }) {
+      const { query } = await load();
+      const queue = []; let wake = null, closed = false;
       async function* input() {
         for (;;) {
           while (queue.length) yield queue.shift();
@@ -86,8 +151,9 @@ export function claudeProvider(sdk) {
         if (reply.decision === 'deny') return { behavior: 'deny', message: 'The user said no.' };
         return { behavior: 'allow', updatedInput: args, ...(reply.decision === 'always' && suggestions ? { updatedPermissions: suggestions } : {}) };
       }
-      const q = query({ prompt: input(), options: { cwd, ...(id ? { resume: id } : {}), ...(model ? { model } : {}), permissionMode: PERMISSION[mode], includePartialMessages: true, canUseTool,
-        settingSources: ['user', 'project', 'local'], systemPrompt: { type: 'preset', preset: 'claude_code' } } });
+      const q = query({ prompt: input(), options: { ...base(cwd), ...(id ? { resume: id } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}),
+        permissionMode: PERMISSION[mode], includePartialMessages: true, canUseTool, enableFileCheckpointing: true,
+        extraArgs: { 'thinking-display': 'summarized' }, ...(uploads ? { additionalDirectories: [uploads] } : {}) } });
       const read = claudeReader(emit);
       (async () => {
         try {
@@ -96,17 +162,36 @@ export function claudeProvider(sdk) {
             else if (m.type === 'result') {
               if (m.is_error && m.subtype !== 'error_during_execution') emit({ type: 'item', item: { id: `r:${m.uuid}`, kind: 'note', text: clip(m.result || m.subtype, 500) } });
               emit({ type: 'state', state: 'idle' });
-            } else read(m);
+            } else {
+              // it can start replying by itself, when a background task finishes
+              if (m.type === 'stream_event' && m.event.type === 'message_start' && !m.parent_tool_use_id) emit({ type: 'state', state: 'working' });
+              read(m);
+            }
           }
           if (!closed) emit({ type: 'closed' });
         } catch (e) { if (!closed) emit({ type: 'closed', error: e.message }); }
       })();
       return {
-        send(text) {
-          emit({ type: 'item', item: { id: `mine:${Date.now()}:${sent++}`, kind: 'user', text } }); // the SDK does not echo it
+        send(text, files) {
+          const uuid = crypto.randomUUID();
+          const images = imageFiles(files).map((f) => ({ type: 'image', source: { type: 'base64', media_type: IMAGES[path.extname(f).toLowerCase()], data: fs.readFileSync(f).toString('base64') } }));
+          emit({ type: 'item', item: { id: `u:${uuid}:0`, kind: 'user', text } }); // the SDK does not echo it; same id as in history
           emit({ type: 'state', state: 'working' });
-          queue.push({ type: 'user', message: { role: 'user', content: text }, parent_tool_use_id: null, session_id: id || '' });
+          queue.push({ type: 'user', uuid, message: { role: 'user', content: images.length ? [{ type: 'text', text }, ...images] : text }, parent_tool_use_id: null, session_id: id || '' });
           wake?.();
+        },
+        async control(action, args) {
+          if (action === 'context') {
+            const c = await q.getContextUsage();
+            return { used: c.totalTokens, max: c.maxTokens, percent: Math.round(c.percentage), parts: c.categories.filter((x) => x.kind === 'used').map((x) => ({ name: x.name, tokens: x.tokens })) };
+          }
+          if (action === 'mcp') return (await q.mcpServerStatus()).map((s) => ({ name: s.name, status: s.status, tools: s.tools?.length || 0, error: s.error || '', canControl: true }));
+          if (action === 'mcpReconnect') return q.reconnectMcpServer(String(args.name));
+          if (action === 'mcpToggle') return q.toggleMcpServer(String(args.name), !!args.enabled);
+          if (action === 'compact') return this.send('/compact');
+          if (action === 'rewind') return q.rewindFiles(uuidOf(args.item), { dryRun: !!args.dryRun });
+          if (action === 'stopTask') return q.stopTask(String(args.task));
+          throw Object.assign(new Error('That is not supported by Claude.'), { status: 400 });
         },
         stop: () => q.interrupt().catch(() => {}),
         close() { closed = true; wake?.(); q.close?.(); },

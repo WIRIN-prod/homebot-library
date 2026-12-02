@@ -38,7 +38,7 @@ test('a session exists before its first message, and the message turns it into a
   const s = ws.createSession({ provider: 'claude', cwd: os.tmpdir() });
   assert.equal(s.chat, '');
   assert.equal(ws.view().sessions[0].state, 'idle');
-  const { chat } = await ws.send(s.id, 'hello there');
+  const { chat } = await ws.send(s.id, { text: 'hello there' });
   await wait();
   assert.ok(chat.startsWith('claude:'));
   const [row] = ws.view().sessions;
@@ -51,7 +51,7 @@ test('an open session keeps its agent running; closing it stops the agent', asyn
   const providers = { claude: { ...fake, open: async (o) => { const s = await fake.open(o); return { ...s, close: () => { closed++; s.close(); } }; } } };
   const { ws } = setup(t, { providers });
   const s = ws.createSession({ provider: 'claude', cwd: os.tmpdir() });
-  await ws.send(s.id, 'hi');
+  await ws.send(s.id, { text: 'hi' });
   await wait(200); // well past the idle limit
   assert.equal(closed, 0);
   ws.closeSession(s.id);
@@ -63,13 +63,13 @@ test('sessions survive a restart and continue, however old the conversation', as
   const at = dir();
   const first = setup(t, { at });
   const s = first.ws.createSession({ provider: 'codex', cwd: os.tmpdir(), name: 'planner' });
-  const { chat } = await first.ws.send(s.id, 'hi');
+  const { chat } = await first.ws.send(s.id, { text: 'hi' });
   await wait();
   first.hub.close();
   const fake = first.providers.codex;
   const again = setup(t, { at, providers: { codex: { ...fake, list: async () => [] } } }); // no longer among the recent ones
   assert.equal(again.ws.view().sessions[0].name, 'planner');
-  assert.equal((await again.ws.send(s.id, 'more')).chat, chat);
+  assert.equal((await again.ws.send(s.id, { text: 'more' })).chat, chat);
   await wait();
   let snap; (await again.hub.subscribe(chat, (e) => { snap ||= e; }))();
   assert.deepEqual(snap.items.filter((i) => i.kind === 'user').map((i) => i.text), ['hi', 'more']);
@@ -108,7 +108,7 @@ test('bad input is refused', async (t) => {
   assert.equal(status(() => ws.saveProjects([{ id: 'a', label: 'A' }, { id: 'a', label: 'B' }])), 400);
   assert.equal(status(() => ws.closeSession('s_nope')), 404);
   const s = ws.createSession({ provider: 'claude', cwd: os.tmpdir() });
-  const first = ws.send(s.id, 'wait');
-  await assert.rejects(ws.send(s.id, 'again'), /still/);
+  const first = ws.send(s.id, { text: 'wait' });
+  await assert.rejects(ws.send(s.id, { text: 'again' }), /still/);
   await first;
 });

@@ -3,7 +3,7 @@ import { fail } from './check.js';
 
 const KEEP = 400; // items sent to a screen
 
-export function createHub(providers, { idleMs = 600_000, cacheMs = 5000 } = {}) {
+export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads = '' } = {}) {
   const lists = new Map();
   const listed = (name) => {
     const hit = lists.get(name);
@@ -14,11 +14,12 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000 } = {}) 
     return value;
   };
   const live = new Map(), watchers = new Map(), done = new Set();
-  let asks = 0;
+  let asks = 0, queued = 0;
+  const catalogs = new Map();
   let known = () => undefined; // set by the workspace: the conversations that are open sessions
   const split = (key) => { const at = key.indexOf(':'); return [providers[key.slice(0, at)], key.slice(at + 1), key.slice(0, at)]; };
   const tell = (key, event) => { if (key) for (const fn of watchers.get(key) || []) fn(event); };
-  const snapshot = (items, chat) => ({ type: 'snapshot', items: items.slice(-KEEP), asks: chat ? [...chat.asks.values()].map((a) => a.ask) : [], state: chat?.working ? 'working' : 'idle', mode: chat?.mode || 'ask' });
+  const snapshot = (items, chat) => ({ type: 'snapshot', items: items.slice(-KEEP), queue: chat?.queue || [], asks: chat ? [...chat.asks.values()].map((a) => a.ask) : [], state: chat?.working ? 'working' : 'idle', mode: chat?.mode || 'ask' });
   const askList = (chat) => tell(chat.key, { type: 'asks', asks: [...chat.asks.values()].map((a) => a.ask) });
 
   async function info(key) {
@@ -44,9 +45,41 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000 } = {}) 
     chat.timer.unref?.();
   }
 
+  const queueList = (chat) => tell(chat.key, { type: 'queue', queue: chat.queue });
+  const note = (chat, text) => { const it = { id: `x${Date.now()}-${++queued}`, kind: 'note', text }; chat.items.set(it.id, it); tell(chat.key, { type: 'item', item: it }); };
+  // what an agent process was started with; a difference means it has to be reopened
+  const wanted = (chat) => JSON.stringify([chat.mode, chat.model || '', chat.effort || '']);
+
+  function drop(chat) {
+    chat.gen++; // whatever the old process still says is ignored
+    chat.session?.close();
+    chat.session = null;
+  }
+
+  // hands one message to the agent, reopening it first if its settings changed
+  async function dispatch(chat, { text, files }) {
+    clearTimeout(chat.timer);
+    chat.working = true; // claimed before any await, so two messages cannot both get through
+    done.delete(chat.key);
+    try {
+      if (chat.session && chat.opened !== wanted(chat)) drop(chat);
+      if (!chat.session) await connect(chat, split(chat.key)[1]).opened;
+      chat.session.send(text, files);
+    } catch (e) { chat.working = false; throw e; }
+  }
+
+  function next(chat) {
+    const message = chat.queue.shift();
+    if (!message) return;
+    queueList(chat);
+    dispatch(chat, message).catch((e) => { note(chat, e.message); tell(chat.key, { type: 'state', state: 'idle' }); });
+  }
+
   function handlers(chat, identified) {
+    const gen = chat.gen;
     return {
       emit(event) {
+        if (gen !== chat.gen) return;
         if (event.type === 'id') {
           if (!chat.key) { chat.key = `${chat.provider}:${event.id}`; live.set(chat.key, chat); }
           identified?.(chat.key);
@@ -57,7 +90,12 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000 } = {}) 
         if (event.type === 'state') {
           const finished = chat.working && event.state === 'idle';
           chat.working = event.state === 'working';
-          if (finished) { settle(chat); askList(chat); if (!watchers.get(chat.key)?.size) done.add(chat.key); rest(chat); }
+          if (finished) {
+            settle(chat); askList(chat);
+            if (chat.queue.length) { chat.working = true; chat.updated = Date.now(); setImmediate(() => { chat.working = false; next(chat); }); return; }
+            if (!watchers.get(chat.key)?.size) done.add(chat.key);
+            rest(chat);
+          }
         }
         if (event.type === 'closed') {
           chat.session = null;
@@ -70,6 +108,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000 } = {}) 
         tell(chat.key, event);
       },
       ask(ask, signal) {
+        if (gen !== chat.gen) return Promise.resolve({ decision: 'deny' });
         return new Promise((resolve) => {
           const id = `ask${++asks}`;
           const answer = (reply) => { chat.asks.delete(id); resolve(reply); };
@@ -90,12 +129,33 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000 } = {}) 
       identified = (key, error) => { clearTimeout(timer); if (key) resolve(key); else reject(fail(502, error || 'The agent did not start.')); };
     });
     known.catch(() => {});
-    const opened = providers[chat.provider].open({ id, cwd: chat.cwd, mode: chat.mode, model: chat.model, ...handlers(chat, identified) })
-      .then((session) => { chat.session = session; }, (e) => { identified(null, e.message); throw fail(502, e.message); });
+    chat.opened = wanted(chat);
+    const gen = chat.gen;
+    const opened = providers[chat.provider].open({ id, cwd: chat.cwd, mode: chat.mode, model: chat.model, effort: chat.effort, uploads, ...handlers(chat, identified) })
+      .then((session) => { if (gen === chat.gen) chat.session = session; else session.close(); }, (e) => { identified(null, e.message); throw fail(502, e.message); });
     return { opened, known };
   }
 
-  const blank = (provider, cwd, mode, model) => ({ key: '', provider, cwd, mode, model, items: new Map(), asks: new Map(), working: false, title: '', created: Date.now(), updated: Date.now(), session: null, timer: null });
+  const blank = (provider, cwd, mode, model, effort = '') => ({ key: '', provider, cwd, mode, model, effort, queue: [], gen: 0, opened: '', items: new Map(), asks: new Map(), working: false, title: '', created: Date.now(), updated: Date.now(), session: null, timer: null });
+
+  async function load(key) {
+    let chat = live.get(key);
+    const found = await info(key);
+    if (!chat) {
+      const [provider, id] = split(key);
+      chat = live.get(key) || blank(found.provider, found.cwd, found.mode || 'ask', found.model || '', found.effort || '');
+      Object.assign(chat, { key, title: found.title, created: found.created });
+      const history = await provider.history(id);
+      if (live.has(key)) chat = live.get(key); // another request got here first: share its chat
+      else {
+        for (const it of history) chat.items.set(it.id, it);
+        live.set(key, chat);
+      }
+    }
+    // an open session's settings are the ones that count
+    if (known(key)) Object.assign(chat, { mode: found.mode || chat.mode, model: found.model || '', effort: found.effort || '' });
+    return chat;
+  }
 
   return {
     providers: Object.keys(providers),
@@ -132,42 +192,83 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000 } = {}) 
       // newest conversation first, by when it began: rows never move just because you opened one
       return { chats: [...chats.values()].sort((a, b) => b.created - a.created), errors };
     },
-    async create({ provider, cwd, text, mode, model }) {
-      const chat = blank(provider, cwd, mode, model);
+    async create({ provider, cwd, text, files, mode, model, effort }) {
+      const chat = blank(provider, cwd, mode, model, effort);
       const { opened, known } = connect(chat);
       await opened;
-      chat.session.send(text);
+      chat.session.send(text, files);
       return known;
     },
-    async send(key, text, mode) {
-      let chat = live.get(key);
-      if (!chat) {
-        const found = await info(key);
-        const [provider, id] = split(key);
-        chat = live.get(key) || blank(found.provider, found.cwd, mode || found.mode || 'ask', found.model);
-        Object.assign(chat, { key, title: found.title, created: found.created });
-        const history = await provider.history(id);
-        if (live.has(key)) chat = live.get(key); // another message got here first: share its chat
-        else {
-          for (const it of history) chat.items.set(it.id, it);
-          live.set(key, chat);
-        }
+    async send(key, text, mode, files) {
+      const chat = await load(key);
+      if (mode) chat.mode = mode;
+      if (chat.working || chat.asks.size) {
+        if (chat.queue.length >= 20) throw fail(409, 'Too many messages are waiting.');
+        chat.queue.push({ id: `q${++queued}`, text, files: files || [] });
+        queueList(chat);
+        return { queued: true };
       }
-      if (chat.working || chat.asks.size) throw fail(409, 'It is still replying. Stop it first, or wait.');
-      clearTimeout(chat.timer);
-      if (mode && mode !== chat.mode) { chat.session?.close(); chat.session = null; chat.mode = mode; }
-      chat.working = true; // claimed before any await, so two messages cannot both get through
-      done.delete(key);
-      try { if (!chat.session) await connect(chat, split(key)[1]).opened; }
-      catch (e) { chat.working = false; throw e; }
-      chat.session.send(text);
+      await dispatch(chat, { text, files });
+      return { queued: false };
     },
+    unqueue(key, queueId) {
+      const chat = live.get(key);
+      if (!chat) return;
+      chat.queue = chat.queue.filter((q) => q.id !== queueId);
+      queueList(chat);
+    },
+    // returns what was still waiting, so the screen can put it back in the box
     stop(key) {
       const chat = live.get(key);
       if (!chat) throw fail(404, 'Nothing is running in that chat.');
+      const waiting = chat.queue.splice(0);
+      queueList(chat);
       for (const a of chat.asks.values()) a.resolve({ decision: 'deny' });
       askList(chat);
       chat.session?.stop();
+      return { queued: waiting };
+    },
+    // a fresh agent process on the same conversation: skills, plugins, MCP servers and settings are read again
+    async restart(key) {
+      const chat = await load(key);
+      const working = chat.working;
+      chat.queue.length = 0; queueList(chat);
+      settle(chat); askList(chat);
+      if (working) chat.session?.stop();
+      drop(chat);
+      catalogs.clear();
+      await providers[chat.provider].reload?.(chat.cwd);
+      await connect(chat, split(key)[1]).opened;
+      note(chat, 'Agent restarted. Skills, plugins, MCP servers and settings were read again.');
+      tell(key, { type: 'state', state: 'idle' });
+      rest(chat);
+    },
+    async control(key, action, args) {
+      const chat = await load(key);
+      if (chat.session && chat.opened !== wanted(chat) && !chat.working) drop(chat);
+      if (!chat.session) await connect(chat, split(key)[1]).opened;
+      rest(chat);
+      if (!chat.session.control) throw fail(400, 'That is not supported here.');
+      try { return await chat.session.control(action, args || {}); }
+      catch (e) { throw e.status ? e : fail(502, e.message); }
+    },
+    async fork(key, before) {
+      const chat = await load(key);
+      if (chat.working) throw fail(409, 'Wait for the reply to finish, or stop it.');
+      const [provider, id, name] = split(key);
+      let made;
+      try { made = await provider.fork(id, before || '', chat.cwd); }
+      catch (e) { throw e.status ? e : fail(502, e.message); }
+      lists.clear();
+      return made ? `${name}:${made}` : '';
+    },
+    catalog(provider, cwd) {
+      if (!providers[provider]) throw fail(400, 'Unknown agent.');
+      const at = `${provider}\n${cwd}`, hit = catalogs.get(at);
+      if (hit && Date.now() - hit.at < 300_000) return hit.value;
+      const value = providers[provider].catalog(cwd).catch((e) => { catalogs.delete(at); throw fail(502, e.message); });
+      catalogs.set(at, { at: Date.now(), value });
+      return value;
     },
     answer(key, askId, reply) {
       const chat = live.get(key);
