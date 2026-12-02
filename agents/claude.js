@@ -32,12 +32,13 @@ export function claudeReader(emit) {
   let current = '';
   const item = (it) => emit({ type: 'item', item: it });
   const tasks = new Map();
+  let compacted = false; // live, a boundary is followed by the summary message: one note for both
   return (m) => {
     if (m.parent_tool_use_id) return; // a subagent's own conversation
     if (m.type === 'system') {
       if (m.subtype === 'task_started' && !m.ambient && !m.skip_transcript) { const t = { id: `task:${m.task_id}`, kind: 'task', task: m.task_id, text: m.description, status: 'running', output: '' }; tasks.set(m.task_id, t); item(t); }
       if (m.subtype === 'task_notification' && tasks.has(m.task_id)) item({ ...tasks.get(m.task_id), status: m.status === 'failed' ? 'error' : 'ok', output: clip(m.summary || m.status) });
-      if (m.subtype === 'compact_boundary') item({ id: `c:${m.uuid}`, kind: 'note', text: 'Conversation compacted' });
+      if (m.subtype === 'compact_boundary') { compacted = true; item({ id: `c:${m.uuid}`, kind: 'note', text: 'Conversation compacted' }); }
       if (m.subtype === 'local_command_output') item({ id: `o:${m.uuid}`, kind: 'note', text: clip(m.content) });
       return;
     }
@@ -76,7 +77,11 @@ export function claudeReader(emit) {
           item(tool);
         }
         if (c.type !== 'text') return;
-        if (c.text.startsWith(COMPACTED)) return item({ id: `u:${m.uuid}:${i}`, kind: 'note', text: 'Conversation compacted' });
+        if (c.text.startsWith(COMPACTED)) {
+          if (!compacted) item({ id: `u:${m.uuid}:${i}`, kind: 'note', text: 'Conversation compacted' });
+          compacted = false;
+          return;
+        }
         if (c.text.startsWith('<')) { const said = command(c.text); if (said) item({ id: `u:${m.uuid}:${i}`, ...said }); return; }
         if (m.isMeta || m.isSynthetic) return;
         item(c.text.startsWith('[Request interrupted') ? { id: `u:${m.uuid}:${i}`, kind: 'note', text: 'Stopped' } : { id: `u:${m.uuid}:${i}`, kind: 'user', text: c.text });

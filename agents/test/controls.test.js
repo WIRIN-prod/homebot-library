@@ -192,7 +192,11 @@ test('Claude messages: thinking, background tasks, command output, compaction an
   assert.equal(all.find((i) => i.kind === 'tool').diff, '- a\n- b\n+ a\n+ c');
   assert.deepEqual([all.find((i) => i.kind === 'task').status, all.find((i) => i.kind === 'task').output], ['ok', 'Build passed']);
   assert.deepEqual(all.filter((i) => i.kind === 'user').map((i) => i.text), ['/context']);
-  assert.deepEqual(all.filter((i) => i.kind === 'note').map((i) => i.text), ['Conversation compacted', 'Context: 2%', 'Conversation compacted']);
+  assert.deepEqual(all.filter((i) => i.kind === 'note').map((i) => i.text), ['Conversation compacted', 'Context: 2%'], 'one compaction, one note');
+  // history keeps only the summary message, which still has to show
+  const stored = [];
+  claudeReader((e) => stored.push(e.item.text))({ type: 'user', uuid: 'u9', message: { content: 'This session is being continued from a previous conversation that ran out of context.' } });
+  assert.deepEqual(stored, ['Conversation compacted']);
 });
 
 test('Claude: options, attachments, controls and fork use the SDK as it expects', async (t) => {
