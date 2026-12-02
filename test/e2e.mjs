@@ -12,7 +12,7 @@ const page = await context.newPage();
 const errors = [];
 page.on('pageerror', (e) => errors.push(e.message));
 
-const stage = (cmd) => execFileSync('test/stage.sh', [cmd]);
+const stage = (cmd, env = {}) => execFileSync('test/stage.sh', [cmd], { env: { ...process.env, ...env } });
 const side = () => page.locator('aside.sidebar');
 const row = (name) => side().locator('.session-row', { hasText: name });
 const check = async (name, fn) => { await fn(); console.log('ok -', name); };
@@ -122,6 +122,7 @@ try {
     await page.goto(`${BASE}/?path=${encodeURIComponent(FOLDER)}`);
     await page.getByRole('button', { name: 'Open terminal here' }).click();
     const dialog = page.locator('dialog[open]');
+    await page.waitForFunction(() => document.querySelector('dialog[open] input[required]:not([pattern])')?.value); // filled just after it opens
     assert.equal(await dialog.getByLabel('Folder').inputValue(), `${DOCS}/${FOLDER}`);
     await dialog.getByLabel('Name').fill('here');
     await dialog.getByRole('button', { name: 'Start session' }).click();
@@ -196,6 +197,40 @@ try {
     await page.locator('.xterm').waitFor();
     assert.equal(await api('/api/auth/logout', 'POST'), 200);
     await page.locator('.login-card').waitFor({ timeout: 10000 });
+  });
+  await check('an outage says so in the pane, and coming back online reconnects at once', async () => {
+    assert.equal(await api('/api/auth/login', 'POST', { password: 'stage-passphrase-0123' }), 200);
+    await api('/tmux/api/sessions', 'POST', { name: 'e2e', cwd: DOCS });
+    await page.setViewportSize({ width: 390, height: 844 }); // the sidebar is hidden here, so the pane must say it
+    await page.goto(`${BASE}/?term=e2e`);
+    await page.locator('.term-conn.ok').waitFor();
+    stage('engine-stop');
+    await page.locator('.term-banner', { hasText: 'Can’t reach the terminal server' }).waitFor({ timeout: 12000 });
+    await page.waitForTimeout(12000); // by now the next retry is many seconds away
+    stage('engine-start');
+    await page.waitForTimeout(1000);
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    await page.locator('.term-conn.ok').waitFor({ timeout: 3000 });
+    await page.setViewportSize({ width: 1400, height: 860 });
+  });
+  await check('a refused terminal key does not reload the page, and Files still work', async () => {
+    await page.goto('about:blank');
+    stage('engine-stop');
+    stage('engine-start', { STAGE_ENGINE_TOKEN: 'some-other-token-0000' });
+    await page.waitForTimeout(1000);
+    let loads = 0;
+    const count = () => loads++;
+    page.on('load', count);
+    try {
+      await page.goto(BASE);
+      await page.locator('.file-grid').waitFor();
+      await page.waitForTimeout(5000);
+      assert.equal(loads, 1, `page loaded ${loads} times`);
+      assert.match(await side().innerText(), /refused Homebot’s key/);
+    } finally {
+      page.off('load', count);
+      stage('engine-stop'); stage('engine-start');
+    }
   });
   assert.deepEqual(errors, [], 'page errors');
   console.log('all e2e checks passed');

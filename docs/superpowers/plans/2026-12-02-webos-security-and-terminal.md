@@ -316,10 +316,10 @@ Differences: no `token` query parameter (use `wsUrl(location, …)`); no address
 - [ ] **Step 1:** Show the user the changes and the stage screenshots. Stop unless they approve.
 - [ ] **Step 2:** Record rollback points: `git -C <repo> rev-parse HEAD` for both; `docker tag ignis-docker-reader ignis-docker-reader:before-webos`.
 - [ ] **Step 3:** Merge tmuxlab `webos`, run `npm test`, `systemctl --user restart tmuxlab` (tmux sessions survive).
-- [ ] **Step 4:** Create the device key without printing it: POST `{"name":"Homebot"}` to `http://127.0.0.1:7681/api/devices` with the token in `~/.config/tmuxlab/token`, append `TMUXLAB_KEY=…` to `.env`; add `HOMEBOT_SITES` with `homebot.local` and the server's LAN and Tailscale addresses. Check `.env` stays mode 600 and `DOCS_PASSWORD` is at least 16 characters (print the length only).
+- [ ] **Step 4:** Create the device key without printing it: POST `{"name":"Homebot"}` to `http://127.0.0.1:7681/api/devices` with the token in `~/.config/tmuxlab/token`, append `TMUXLAB_KEY=…` to `.env`; add `HOMEBOT_SITES` with `homebot.local` and the server's LAN and Tailscale addresses. Check `.env` stays mode 600 and `DOCS_PASSWORD` is at least 16 characters (print the length only). **Replace `AUTH_SECRET`** with a new random value: cookies issued while Homebot could only read files must not open a shell. Every device signs in again. Every `HOMEBOT_SITES` entry must end in `:18443` (without a port Caddy would take :443 on the host). Keep a copy of the old `.env`.
 - [ ] **Step 5:** `git merge webos` in `/home/wirin/homebot-library`, then `docker compose up -d --build`.
 - [ ] **Step 6:** Verify: `curl -sk https://homebot.local:18443/api/health` is ok; `/tmux/api/sessions` without a cookie is 401; ports 13000 listens on 127.0.0.1 only; the user signs in, opens a terminal, and confirms the certificate is still trusted.
-- [ ] **Step 7:** Rollback if any check fails: reset the merge, `docker compose up -d --build`.
+- [ ] **Step 7:** Rollback if any check fails: reset the merge, restore the old `.env`, `docker tag ignis-docker-reader:before-webos ignis-docker-reader`, then `docker compose up -d --no-build` (no download needed).
 
 ## Later plans
 

@@ -18,7 +18,14 @@
 					header_up -Upgrade
 				}
 				request_header Authorization "Bearer {$TMUXLAB_KEY}"
-				reverse_proxy {$TMUXLAB_UPSTREAM:127.0.0.1:7681}
+				reverse_proxy {$TMUXLAB_UPSTREAM:127.0.0.1:7681} {
+					# a 401 here means our key is wrong, not that you are signed out: passing it on would reload the page forever
+					@refused status 401
+					handle_response @refused {
+						header Content-Type application/json
+						respond `{"error":"The terminal server refused Homebot’s key. Check TMUXLAB_KEY."}` 403
+					}
+				}
 			}
 		}
 		respond 404

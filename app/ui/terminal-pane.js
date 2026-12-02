@@ -10,6 +10,7 @@ export default function TerminalPane({ session, window: startWindow, data, refre
   const latest = useRef({});
   const [conn, setConn] = useState('wait');
   const [history, setHistory] = useState(false);
+  const [tries, setTries] = useState(0);
 
   // the window this pane shows: the one its tmux view is on, else the session's active one
   const index = view.current && data ? data.views[view.current] : undefined;
@@ -25,7 +26,7 @@ export default function TerminalPane({ session, window: startWindow, data, refre
         session, window: startWindow,
         fontSize: Number(localStorage.getItem('homebot-term-font')) || 13,
         getWindow: () => latest.current.win,
-        onState: setConn,
+        onState: (state, retry = 0) => { setConn(state); setTries(retry); },
         onView: (name) => { view.current = name; },
         onScrollback: setHistory,
         onGone: () => latest.current.onGone(),
@@ -47,7 +48,7 @@ export default function TerminalPane({ session, window: startWindow, data, refre
     </header>
     <div className="term-body">
       <div className="term-host" ref={host}/>
-      {conn === '' && <div className="term-banner">Reconnecting…<button onClick={() => engine.current?.reconnect()}>Retry now</button></div>}
+      {conn === '' && <div className="term-banner">{tries > 2 ? 'Can’t reach the terminal server. Retrying…' : 'Reconnecting…'}<button onClick={() => engine.current?.reconnect()}>Retry now</button></div>}
       {history && <div className="term-history">History · scroll down to return<button onClick={() => engine.current?.exitHistory()}>Exit</button></div>}
     </div>
   </section>;

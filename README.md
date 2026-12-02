@@ -24,6 +24,7 @@ Homebot also runs terminals on the server, through a [tmuxlab](https://github.co
 **One passphrase opens everything.** Whoever signs in can run commands as the user who runs tmuxlab, not just read the library.
 `DOCS_PASSWORD` must be at least 16 characters for the terminal to work, and sign-in locks after 5 wrong tries.
 Sessions last 14 days and cannot be removed one by one: if a device is lost, change `AUTH_SECRET` in `.env` and restart, which signs everyone out.
+Anyone who can reach the sign-in page can lock it for 15 minutes by guessing wrong repeatedly.
 Locking the library in one tab does not cut a terminal already open on another device until that page next checks (within seconds while visible).
 Never expose Homebot to the internet.
 
