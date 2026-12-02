@@ -1,6 +1,6 @@
 # Homebot web OS: design
 
-Date: 2026-12-02. Status: waiting for approval.
+Date: 2026-12-02. Status: approved.
 
 ## Intent
 One Homebot app on this server where you read your files and run terminals and coding agents.
@@ -76,13 +76,14 @@ Search also finds sessions. Inside a terminal, Ctrl+K belongs to the shell (Ctrl
    restarting signs everyone out. Documented, no new screen.
 
 ## Phases (each one usable on its own)
+Only this server is used, so the multiple-machines switcher is not rebuilt. Trying each known address of
+this server stays (phase 5).
 1. Security fixes.
 2. Shell, proxy, terminal, sessions list, new/rename/close, open terminal here, side-by-side with a file.
 3. Agents and their states, question indicator and Go, in-app and system notifications, Claude/Codex launcher
    and controls, session tabs, windows and panes, up to four views, key bar.
 4. The rest: projects, Changes & PR, Repos, schedules, stacks, launchers, snippets, find, search output,
-   send to several, restore, attach/dictate, dev server preview, watch links, phone alerts, settings, themes,
-   other machines (reached through Homebot's server).
+   send to several, restore, attach/dictate, dev server preview, watch links, phone alerts, settings, themes.
 5. Android app: same app id and signing key, so it upgrades in place. It loads Homebot, trusts the Homebot
    root certificate, and tries each known address until one answers. Keeps volume keys and notifications.
 6. Retire tmuxlab's page and close port 7681 to the network. Only after you say so.
