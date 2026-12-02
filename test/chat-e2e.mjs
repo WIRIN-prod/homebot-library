@@ -257,6 +257,8 @@ try {
     await side(phone).locator('.chat-row', { hasText: 'please run the tests' }).locator('.session-open').click();
     await said(phone, 'You chose Blue.');
     await phone.screenshot({ path: `${SHOTS}/controls-phone.png` });
+    const middle = async (locator) => { const b = await locator.boundingBox(); return b.y + b.height / 2; };
+    assert.ok(Math.abs(await middle(pane(phone).getByLabel('Attach files')) - await middle(pane(phone).getByLabel('Send', { exact: true }))) < 4, 'composer controls stay on one row');
     await send(phone, 'run once more');
     await pane(phone).getByRole('button', { name: 'Deny' }).waitFor({ timeout: 8000 });
     await phone.screenshot({ path: `${SHOTS}/chat-phone.png` });

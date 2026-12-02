@@ -153,17 +153,17 @@ export default function Composer({ session, provider, cwd, catalog, busy, canSto
         onSelect={(e) => setCaret(e.target.selectionStart)}
         onPaste={(e) => { if (e.clipboardData.files.length) { e.preventDefault(); attach(e.clipboardData.files); } }}
         onKeyDown={keys}/>
-      <InputGroupAddon align="block-end" className="flex-wrap">
+      <InputGroupAddon align="block-end" className="min-w-0 gap-1">
         <input ref={input} type="file" multiple hidden onChange={(e) => { attach(e.target.files); e.target.value = ''; }}/>
         <InputGroupButton size="icon-sm" onClick={() => input.current.click()} aria-label="Attach files" title="Attach files or images"><Plus/></InputGroupButton>
         {!extra?.side && <>
           <Select value={session.mode} onValueChange={(mode) => onChange({ mode })} items={modes.map(([value, label]) => ({ value, label }))}>
-            <SelectTrigger size="sm" aria-label="Permissions" title="Applies from your next message"><SelectValue/></SelectTrigger>
+            <SelectTrigger size="sm" className="min-w-0 shrink" aria-label="Permissions" title="Applies from your next message"><SelectValue/></SelectTrigger>
             <SelectContent><SelectGroup>{modes.map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectGroup></SelectContent>
           </Select>
           <ModelMenu catalog={catalog} model={session.model} effort={session.effort} onChange={onChange}/>
         </>}
-        <span className="ml-auto flex items-center gap-1">
+        <span className="ml-auto flex shrink-0 items-center gap-1">
           {extra?.meter}
           {busy && <InputGroupButton size="icon-sm" variant="secondary" onClick={onStop} disabled={!canStop} aria-label="Stop"><Square/></InputGroupButton>}
           {(!busy || ready) && <InputGroupButton size="icon-sm" variant="default" onClick={send} disabled={!ready} aria-label={busy ? 'Queue message' : 'Send'} title={busy ? 'Send when this reply is done' : 'Send'}><ArrowUp/></InputGroupButton>}
