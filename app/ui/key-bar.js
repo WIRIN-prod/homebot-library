@@ -1,6 +1,8 @@
 'use client';
 
 import { useEffect, useRef } from 'react';
+import { Button } from '@/components/ui/button';
+import { Separator } from '@/components/ui/separator';
 import { KEYS } from '../../lib/terminal/keys';
 
 // Keys act on click, so swiping the bar sideways presses nothing. Held arrows repeat.
@@ -22,13 +24,14 @@ export default function KeyBar({ engine, mods }) {
     if (repeats) timer.current = setTimeout(() => { repeated.current = true; act(what); timer.current = setInterval(() => engine.current?.key(what), 60); }, 380);
   };
 
-  return <div className="term-keys" role="toolbar" aria-label="Terminal keys" onContextMenu={(e) => e.preventDefault()}>
+  return <div className="term-keys flex shrink-0 gap-1.5 overflow-x-auto border-t bg-background p-1.5 no-scrollbar select-none" role="toolbar" aria-label="Terminal keys" onContextMenu={(e) => e.preventDefault()}>
     {KEYS.map((key, i) => {
-      if (!key) return <i key={i}/>;
+      if (!key) return <Separator key={i} orientation="vertical" className="mx-0.5 my-2"/>;
       const [label, what, name, repeats] = key;
-      return <button key={label} type="button" aria-label={name} aria-pressed={what === 'ctrl' || what === 'alt' ? mods[what] : undefined}
+      const sticky = what === 'ctrl' || what === 'alt';
+      return <Button key={label} type="button" variant={sticky && mods[what] ? 'default' : 'outline'} className="h-11 min-w-11 touch-pan-x font-mono" aria-label={name} aria-pressed={sticky ? mods[what] : undefined}
         onPointerDown={(e) => down(e, what, repeats)} onPointerUp={stop} onPointerCancel={stop} onPointerLeave={stop}
-        onClick={() => { if (repeated.current) repeated.current = false; else act(what); }}>{label}</button>;
+        onClick={() => { if (repeated.current) repeated.current = false; else act(what); }}>{label}</Button>;
     })}
   </div>;
 }

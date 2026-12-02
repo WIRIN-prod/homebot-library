@@ -2,10 +2,23 @@
 
 // Projects in the sidebar: a folder you browse, with the chat and terminal sessions you have open in it.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowUp, Bell, BellOff, ChevronDown, ChevronRight, Folder, History, MoreHorizontal, Pencil, Plus, X } from 'lucide-react';
+import { ArrowUp, Bell, BellOff, Bot, ChevronRight, Code2, Folder, FolderPlus, History, MoreHorizontal, Pencil, Plus, SquareTerminal, X } from 'lucide-react';
+import { Alert, AlertDescription } from '@/components/ui/alert';
+import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { Field, FieldGroup, FieldLabel } from '@/components/ui/field';
+import { Input } from '@/components/ui/input';
+import { ScrollArea } from '@/components/ui/scroll-area';
+import { SidebarGroup, SidebarGroupContent, SidebarGroupLabel, SidebarMenu, SidebarMenuAction, SidebarMenuButton, SidebarMenuItem, SidebarMenuSkeleton, SidebarMenuSub } from '@/components/ui/sidebar';
+import SessionRow from './session-row';
+import { Problem, ProjectSelect, useLast } from './forms';
 import { agentApi, newProject, PROVIDERS, relOf } from '../../lib/chat';
 import { hostPath } from '../../lib/terminal/api';
-import { listAgents, STATE_LABEL } from '../../lib/terminal/agents';
+import { listAgents } from '../../lib/terminal/agents';
 import { SessionList } from './sessions';
 import { wantsHiddenUpdates } from './agents';
 
@@ -28,23 +41,20 @@ const SAYS = { needs: 'needs you', working: 'working', done: 'done', idle: 'idle
 const folderName = (p) => p.split('/').filter(Boolean).pop() || '/';
 
 function ChatRows({ sessions, active, onOpen, onEdit }) {
-  return sessions.map((s) => <div key={s.id} className={`session-row chat-row ${active === s.id ? 'session-current' : ''}`}>
-    <button className="session-open" onClick={() => onOpen(s.id)} title={s.cwd}>
-      <span className={`session-dot ${DOT[s.state] || ''}`}/>
-      <span className="session-copy"><b>{s.name}</b><small>{PROVIDERS[s.provider]} · <em className={s.state === 'needs' ? 'blocked' : ''}>{SAYS[s.state]}</em>{s.line && ` · ${s.line}`}</small></span>
-    </button>
-    <button className="session-tool" onClick={() => onEdit({ type: 'edit', session: s })} aria-label={`Rename ${s.name}`}><Pencil size={13}/></button>
-    <button className="session-tool" onClick={() => onEdit({ type: 'close', session: s })} aria-label={`Close ${s.name}`}><X size={14}/></button>
-  </div>);
+  return sessions.map((s) => <SessionRow key={s.id} className="chat-row" name={s.name} title={s.cwd} active={active === s.id} state={DOT[s.state]}
+    onOpen={() => onOpen(s.id)} onRename={() => onEdit({ type: 'edit', session: s })} onClose={() => onEdit({ type: 'close', session: s })}>
+    {PROVIDERS[s.provider]} · <em className={s.state === 'needs' ? 'blocked font-medium text-warning not-italic' : 'not-italic'}>{SAYS[s.state]}</em>{s.line && ` · ${s.line}`}
+  </SessionRow>);
 }
+
+const ICONS = { claude: Bot, codex: Code2 };
 
 export function ProjectList({ workspace, terminals, notify, activeChat, activeTerm, folder, onFolder, onStart, onTerminal, onOpenChat, onEditChat, onOpenTerm, onGo, onEditTerm, onEditProject }) {
   const { projects, sessions, loaded, error } = workspace;
   const [closed, setClosed] = useState([]);
-  const [adding, setAdding] = useState(null);
   useEffect(() => { try { setClosed(JSON.parse(localStorage.getItem('homebot-closed-projects') || '[]')); } catch {} }, []);
-  const toggle = (id) => setClosed((old) => {
-    const next = old.includes(id) ? old.filter((x) => x !== id) : [...old, id];
+  const setOpen = (id, open) => setClosed((old) => {
+    const next = open ? old.filter((x) => x !== id) : [...old.filter((x) => x !== id), id];
     try { localStorage.setItem('homebot-closed-projects', JSON.stringify(next)); } catch {}
     return next;
   });
@@ -58,38 +68,51 @@ export function ProjectList({ workspace, terminals, notify, activeChat, activeTe
     const shells = terminals.sessions.filter((s) => mine(s.project));
     const open = !closed.includes(p.id);
     const needs = chats.filter((s) => s.state === 'needs').length + shells.filter((s) => blocked.has(s.name)).length;
-    return <div className="project" key={p.id || 'none'} data-project={p.id || 'none'}>
-      <div className={`project-head ${p.cwd && folder === p.cwd ? 'project-current' : ''}`}>
-        <button className="project-toggle" onClick={() => toggle(p.id)} aria-expanded={open} aria-label={`${open ? 'Collapse' : 'Expand'} ${p.label}`}>{open ? <ChevronDown size={13}/> : <ChevronRight size={13}/>}</button>
-        <button className="project-name" onClick={() => (p.cwd ? onFolder(p.cwd) : toggle(p.id))} title={p.cwd || p.label}><span>{p.label}</span>{needs > 0 && !open && <span className="count-pill waiting">{needs}</span>}</button>
-        <button className="session-tool" onClick={() => setAdding(adding === p.id ? null : p.id)} aria-expanded={adding === p.id} aria-label={`New in ${p.label}`}><Plus size={14}/></button>
-        {p.id && <button className="session-tool" onClick={() => onEditProject({ project: p })} aria-label={`Edit ${p.label}`}><MoreHorizontal size={14}/></button>}
+    return <Collapsible key={p.id || 'none'} open={open} onOpenChange={(next) => setOpen(p.id, next)} render={<SidebarMenuItem className="project" data-project={p.id || 'none'}/>}>
+      <div className="flex items-center">
+        <CollapsibleTrigger render={<Button variant="ghost" size="icon-xs"/>} aria-label={`${open ? 'Collapse' : 'Expand'} ${p.label}`}><ChevronRight className={open ? 'rotate-90' : ''}/></CollapsibleTrigger>
+        <SidebarMenuButton className="project-name min-w-0 flex-1" isActive={!!p.cwd && folder === p.cwd} onClick={() => (p.cwd ? onFolder(p.cwd) : setOpen(p.id, !open))} title={p.cwd || p.label}>
+          <span>{p.label}</span>{needs > 0 && !open && <Badge className="count-pill ml-auto bg-warning text-background">{needs}</Badge>}
+        </SidebarMenuButton>
+        <DropdownMenu>
+          <DropdownMenuTrigger render={<Button variant="ghost" size="icon-xs"/>} aria-label={`New in ${p.label}`}><Plus/></DropdownMenuTrigger>
+          <DropdownMenuContent className="w-40">
+            <DropdownMenuGroup>
+              {Object.entries(PROVIDERS).map(([key, name]) => { const Icon = ICONS[key]; return <DropdownMenuItem key={key} onClick={() => onStart(key, p)}><Icon/>{name}</DropdownMenuItem>; })}
+              <DropdownMenuItem onClick={() => onTerminal(p)}><SquareTerminal/>Terminal</DropdownMenuItem>
+            </DropdownMenuGroup>
+          </DropdownMenuContent>
+        </DropdownMenu>
+        {p.id && <Button variant="ghost" size="icon-xs" onClick={() => onEditProject({ project: p })} aria-label={`Edit ${p.label}`}><MoreHorizontal/></Button>}
       </div>
-      {adding === p.id && <div className="project-add">
-        {Object.entries(PROVIDERS).map(([key, name]) => <button key={key} onClick={() => { setAdding(null); onStart(key, p); }}>{name}</button>)}
-        <button onClick={() => { setAdding(null); onTerminal(p); }}>Terminal</button>
-      </div>}
-      {open && <div className="project-sessions">
-        <ChatRows sessions={chats} active={activeChat} onOpen={onOpenChat} onEdit={onEditChat}/>
-        {shells.length > 0 && <SessionList sessions={shells} loaded active={activeTerm} onOpen={onOpenTerm} onGo={onGo}
-          onRename={(name) => onEditTerm({ type: 'rename', name, project: p.id })} onClose={(name) => onEditTerm({ type: 'close', name })}/>}
-      </div>}
-    </div>;
+      <CollapsibleContent>
+        {(chats.length > 0 || shells.length > 0) && <SidebarMenuSub className="mr-0 pr-0">
+          <ChatRows sessions={chats} active={activeChat} onOpen={onOpenChat} onEdit={onEditChat}/>
+          {shells.length > 0 && <SessionList sessions={shells} active={activeTerm} onOpen={onOpenTerm} onGo={onGo}
+            onRename={(name) => onEditTerm({ type: 'rename', name, project: p.id })} onClose={(name) => onEditTerm({ type: 'close', name })}/>}
+        </SidebarMenuSub>}
+      </CollapsibleContent>
+    </Collapsible>;
   };
 
-  return <div className="side-section">
-    <div className="section-label"><span>PROJECTS</span><span className="section-tools">
-      {waiting > 0 && <span className="count-pill waiting">{waiting}</span>}
-      <button className="section-add" onClick={notify.toggle} aria-label="Agent notifications" aria-pressed={notify.on} title={notify.on ? 'Notifications on' : 'Notifications off'}>{notify.on ? <Bell size={13}/> : <BellOff size={13}/>}</button>
-      <button className="section-add" onClick={() => onEditProject({ cwd: folder })} aria-label="New project" title="New project"><Plus size={14}/></button>
-    </span></div>
-    {error && <div className="session-note" role="alert">{error}</div>}
-    {terminals.error && <div className="session-note" role="status">{terminals.error}</div>}
-    {!loaded && !error && <div className="skeleton-nav"><i/><i/><i/></div>}
-    {projects.map(group)}
-    {group({ id: '', label: 'No project', cwd: '' })}
-    {notify.canAllow && <button className="agent-allow" onClick={notify.allow}>Also notify me outside this tab</button>}
-  </div>;
+  return <SidebarGroup>
+    <SidebarGroupLabel className="gap-1">
+      <span className="flex-1">Projects</span>
+      {waiting > 0 && <Badge className="count-pill bg-warning text-background">{waiting}</Badge>}
+      <Button variant="ghost" size="icon-xs" onClick={notify.toggle} aria-label="Agent notifications" aria-pressed={notify.on} title={notify.on ? 'Notifications on' : 'Notifications off'}>{notify.on ? <Bell/> : <BellOff/>}</Button>
+      <Button variant="ghost" size="icon-xs" onClick={() => onEditProject({ cwd: folder })} aria-label="New project" title="New project"><FolderPlus/></Button>
+    </SidebarGroupLabel>
+    <SidebarGroupContent className="flex flex-col gap-1">
+      {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
+      {terminals.error && <Alert role="status"><AlertDescription>{terminals.error}</AlertDescription></Alert>}
+      <SidebarMenu>
+        {!loaded && !error && <><SidebarMenuSkeleton/><SidebarMenuSkeleton/></>}
+        {projects.map(group)}
+        {group({ id: '', label: 'No project', cwd: '' })}
+      </SidebarMenu>
+      {notify.canAllow && <Button variant="secondary" size="sm" onClick={notify.allow}>Also notify me outside this tab</Button>}
+    </SidebarGroupContent>
+  </SidebarGroup>;
 }
 
 export function PastChats({ openChats, active, onOpen }) {
@@ -106,52 +129,62 @@ export function PastChats({ openChats, active, onOpen }) {
   }, [shown]);
   const want = filter.trim().toLowerCase();
   const list = (chats || []).filter((c) => !openChats.has(c.id) && (!want || `${c.title} ${c.cwd} ${PROVIDERS[c.provider]}`.toLowerCase().includes(want)));
-  return <div className="side-section history">
-    <button className="history-toggle" onClick={() => setShown(!shown)} aria-expanded={shown}><History size={13}/><span>HISTORY</span>{shown ? <ChevronDown size={13}/> : <ChevronRight size={13}/>}</button>
-    {shown && <>
-      <input className="history-filter" value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Find a past chat…" aria-label="Find a past chat"/>
-      {error && <div className="session-note" role="alert">{error}</div>}
-      {!chats && !error && <div className="skeleton-nav"><i/><i/></div>}
-      {list.slice(0, 40).map((c) => <button key={c.id} className={`agent-row past-row ${active === c.id ? 'agent-current' : ''}`} onClick={() => onOpen(c.id)} title={c.cwd}>
-        <span className="session-copy"><b>{c.title}</b><small>{PROVIDERS[c.provider]} · {folderName(c.cwd)}</small></span>
-      </button>)}
-      {list.length > 40 && <div className="session-note">{list.length - 40} more. Type to narrow them down.</div>}
-    </>}
-  </div>;
-}
-
-function useDialog(open) {
-  const ref = useRef(null);
-  useEffect(() => { if (open) ref.current.showModal(); else ref.current.close(); }, [open]);
-  return ref;
+  return <Collapsible open={shown} onOpenChange={setShown} render={<SidebarGroup/>}>
+    <SidebarGroupLabel render={<CollapsibleTrigger/>} className="cursor-pointer gap-2"><History/><span className="flex-1 text-left">History</span><ChevronRight className={shown ? 'rotate-90' : ''}/></SidebarGroupLabel>
+    <CollapsibleContent>
+      <SidebarGroupContent className="flex flex-col gap-1">
+        <Input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Find a past chat…" aria-label="Find a past chat"/>
+        {error && <Alert variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
+        <SidebarMenu>
+          {!chats && !error && <><SidebarMenuSkeleton/><SidebarMenuSkeleton/></>}
+          {list.slice(0, 40).map((c) => <SidebarMenuItem key={c.id}>
+            <SidebarMenuButton className="past-row h-auto" isActive={active === c.id} onClick={() => onOpen(c.id)} title={c.cwd}>
+              <div className="min-w-0"><div className="truncate">{c.title}</div><div className="truncate text-xs text-muted-foreground">{PROVIDERS[c.provider]} · {folderName(c.cwd)}</div></div>
+            </SidebarMenuButton>
+          </SidebarMenuItem>)}
+        </SidebarMenu>
+        {list.length > 40 && <p className="px-2 text-xs text-muted-foreground">{list.length - 40} more. Type to narrow them down.</p>}
+      </SidebarGroupContent>
+    </CollapsibleContent>
+  </Collapsible>;
 }
 
 // dialog: { type: 'edit' | 'close', session } | null
 export function ChatDialog({ dialog, projects, onDone }) {
-  const ref = useDialog(dialog);
+  const shown = useLast(dialog);
   const [name, setName] = useState('');
   const [project, setProject] = useState('');
   const [error, setError] = useState('');
   useEffect(() => { if (dialog) { setName(dialog.session.name); setProject(dialog.session.project); setError(''); } }, [dialog]);
-  const closing = dialog?.type === 'close';
+  const closing = shown?.type === 'close';
   async function submit(e) {
-    e.preventDefault();
+    e?.preventDefault();
     try {
       await agentApi(`sessions/${dialog.session.id}${closing ? '/close' : ''}`, closing ? {} : { name, project });
       onDone({ closed: closing ? dialog.session.id : '' });
     } catch (err) { setError(err.message); }
   }
-  return <dialog className="session-dialog" ref={ref} onClose={() => { if (dialog) onDone(null); }} aria-label={closing ? 'Close session' : 'Rename session'}>
-    <form onSubmit={submit}>
-      <h2>{closing ? `Close ${dialog.session.name}?` : 'Rename session'}</h2>
-      {closing ? <p>Its agent stops. The conversation stays in History.</p> : <>
-        <label>Name<input value={name} onChange={(e) => setName(e.target.value)} maxLength={60} required autoFocus/></label>
-        <label>Project<select value={project} onChange={(e) => setProject(e.target.value)}><option value="">No project</option>{projects.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}</select></label>
-      </>}
-      {error && <div className="form-error" role="alert">{error}</div>}
-      <div className="dialog-actions"><button type="button" onClick={() => onDone(null)}>Cancel</button><button type="submit" className={closing ? 'danger' : 'primary'}>{closing ? 'Close session' : 'Save'}</button></div>
-    </form>
-  </dialog>;
+  const cancel = (open) => { if (!open) onDone(null); };
+  if (closing) return <AlertDialog open={!!dialog} onOpenChange={cancel}>
+    <AlertDialogContent>
+      <AlertDialogHeader><AlertDialogTitle className="wrap-anywhere">Close {shown.session.name}?</AlertDialogTitle><AlertDialogDescription>Its agent stops. The conversation stays in History.</AlertDialogDescription></AlertDialogHeader>
+      <Problem>{error}</Problem>
+      <AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><Button variant="destructive" onClick={submit}>Close session</Button></AlertDialogFooter>
+    </AlertDialogContent>
+  </AlertDialog>;
+  return <Dialog open={!!dialog} onOpenChange={cancel}>
+    <DialogContent>
+      <DialogHeader><DialogTitle>Rename session</DialogTitle></DialogHeader>
+      <form onSubmit={submit}>
+        <FieldGroup>
+          <Field><FieldLabel htmlFor="chat-name">Name</FieldLabel><Input id="chat-name" value={name} onChange={(e) => setName(e.target.value)} maxLength={60} required autoFocus/></Field>
+          <Field><FieldLabel htmlFor="chat-project">Project</FieldLabel><ProjectSelect id="chat-project" value={project} onChange={setProject} projects={projects}/></Field>
+          <Problem>{error}</Problem>
+          <DialogFooter><Button type="button" variant="outline" onClick={() => onDone(null)}>Cancel</Button><Button type="submit">Save</Button></DialogFooter>
+        </FieldGroup>
+      </form>
+    </DialogContent>
+  </Dialog>;
 }
 
 function FolderBrowser({ hostRoot, folder, onPick }) {
@@ -169,26 +202,29 @@ function FolderBrowser({ hostRoot, folder, onPick }) {
     }, 150);
     return () => { stale = true; clearTimeout(timer); };
   }, [rel]);
-  return <div className="folder-browser" role="group" aria-label="Folders">
-    {rel ? <button type="button" onClick={() => onPick(hostPath(hostRoot, rel.split('/').slice(0, -1).join('/')))}><ArrowUp size={13}/><span>Up</span></button> : null}
-    {entries.map((x) => <button type="button" key={x.path} onClick={() => onPick(hostPath(hostRoot, x.path))}><Folder size={13}/><span>{x.name}</span></button>)}
-    {error ? <p>{error}</p> : !entries.length && <p>No folders inside.</p>}
-  </div>;
+  const row = (key, label, Icon, to) => <Button key={key} type="button" variant="ghost" size="sm" className="justify-start" onClick={() => onPick(to)}><Icon data-icon="inline-start"/><span className="truncate">{label}</span></Button>;
+  return <ScrollArea className="h-44 rounded-lg border">
+    <div className="flex flex-col p-1" role="group" aria-label="Folders">
+      {rel ? row('..', 'Up', ArrowUp, hostPath(hostRoot, rel.split('/').slice(0, -1).join('/'))) : null}
+      {entries.map((x) => row(x.path, x.name, Folder, hostPath(hostRoot, x.path)))}
+      {error ? <p className="p-2 text-sm text-muted-foreground">{error}</p> : !entries.length && <p className="p-2 text-sm text-muted-foreground">No folders inside.</p>}
+    </div>
+  </ScrollArea>;
 }
 
 // dialog: { cwd } for a new one, { project } to change one, or null
 export function ProjectDialog({ dialog, projects, hostRoot, onDone }) {
-  const ref = useDialog(dialog);
   const [name, setName] = useState('');
   const [cwd, setCwd] = useState('');
   const [typed, setTyped] = useState(false);
   const [sure, setSure] = useState(false);
   const [error, setError] = useState('');
-  const editing = dialog?.project;
+  const shown = useLast(dialog);
+  const editing = shown?.project;
   useEffect(() => {
     if (!dialog) return;
     const start = dialog.project?.cwd ?? dialog.cwd ?? hostRoot;
-    setName(dialog.project?.label || ''); setCwd(start); setTyped(!!dialog.project); setSure(false); setError('');
+    setName(dialog.project?.label || ''); setCwd(start || hostRoot); setTyped(!!dialog.project); setSure(false); setError('');
   }, [dialog, hostRoot]);
   const label = typed ? name : folderName(cwd);
   async function save(list, result) {
@@ -203,19 +239,26 @@ export function ProjectDialog({ dialog, projects, hostRoot, onDone }) {
   }
   const at = editing ? projects.findIndex((p) => p.id === editing.id) : -1;
   const move = (by) => { const list = [...projects]; [list[at], list[at + by]] = [list[at + by], list[at]]; save(list, {}); };
-  return <dialog className="session-dialog project-dialog" ref={ref} onClose={() => { if (dialog) onDone(null); }} aria-label={editing ? 'Edit project' : 'New project'}>
-    <form onSubmit={submit}>
-      <h2>{editing ? 'Edit project' : 'New project'}</h2>
-      <label>Folder<input value={cwd} onChange={(e) => setCwd(e.target.value)} spellCheck={false} required/></label>
-      {dialog && <FolderBrowser hostRoot={hostRoot} folder={cwd} onPick={setCwd}/>}
-      <label>Name<input value={label} onChange={(e) => { setName(e.target.value); setTyped(true); }} maxLength={40} required/></label>
-      {error && <div className="form-error" role="alert">{error}</div>}
-      {editing && <div className="project-tools">
-        <button type="button" onClick={() => move(-1)} disabled={at <= 0}>Move up</button>
-        <button type="button" onClick={() => move(1)} disabled={at < 0 || at >= projects.length - 1}>Move down</button>
-        <button type="button" className="danger-text" onClick={() => (sure ? save(projects.filter((p) => p.id !== editing.id), {}) : setSure(true))}>{sure ? 'Delete? Its sessions stay open' : 'Delete project'}</button>
-      </div>}
-      <div className="dialog-actions"><button type="button" onClick={() => onDone(null)}>Cancel</button><button type="submit" className="primary">{editing ? 'Save' : 'Create project'}</button></div>
-    </form>
-  </dialog>;
+  return <Dialog open={!!dialog} onOpenChange={(open) => { if (!open) onDone(null); }}>
+    <DialogContent className="max-h-[90dvh] overflow-auto sm:max-w-md">
+      <DialogHeader><DialogTitle>{editing ? 'Edit project' : 'New project'}</DialogTitle></DialogHeader>
+      <form onSubmit={submit}>
+        <FieldGroup>
+          <Field>
+            <FieldLabel htmlFor="project-folder">Folder</FieldLabel>
+            <Input id="project-folder" value={cwd} onChange={(e) => setCwd(e.target.value)} spellCheck={false} required/>
+            {dialog && <FolderBrowser hostRoot={hostRoot} folder={cwd} onPick={setCwd}/>}
+          </Field>
+          <Field><FieldLabel htmlFor="project-name">Name</FieldLabel><Input id="project-name" value={label} onChange={(e) => { setName(e.target.value); setTyped(true); }} maxLength={40} required/></Field>
+          <Problem>{error}</Problem>
+          {editing && <div className="flex flex-wrap gap-2">
+            <Button type="button" variant="outline" size="sm" onClick={() => move(-1)} disabled={at <= 0}>Move up</Button>
+            <Button type="button" variant="outline" size="sm" onClick={() => move(1)} disabled={at < 0 || at >= projects.length - 1}>Move down</Button>
+            <Button type="button" variant="destructive" size="sm" className="ml-auto" onClick={() => (sure ? save(projects.filter((p) => p.id !== editing.id), {}) : setSure(true))}>{sure ? 'Delete? Its sessions stay open' : 'Delete project'}</Button>
+          </div>}
+          <DialogFooter><Button type="button" variant="outline" onClick={() => onDone(null)}>Cancel</Button><Button type="submit">{editing ? 'Save' : 'Create project'}</Button></DialogFooter>
+        </FieldGroup>
+      </form>
+    </DialogContent>
+  </Dialog>;
 }

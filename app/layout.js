@@ -1,7 +1,6 @@
 import '@xterm/xterm/css/xterm.css';
 import './globals.css';
-import './terminal.css';
-import './chat.css';
+import { TooltipProvider } from '@/components/ui/tooltip';
 
 export const metadata = {
   title: 'Homebot Library',
@@ -13,9 +12,15 @@ export const viewport = {
   width: 'device-width',
   initialScale: 1,
   interactiveWidget: 'resizes-content', // the phone keyboard shrinks the page, so the key bar stays above it
-  themeColor: '#f5f6f8',
+  themeColor: [{ media: '(prefers-color-scheme: light)', color: '#ffffff' }, { media: '(prefers-color-scheme: dark)', color: '#0a0a0a' }],
 };
 
+// before the first paint, so a dark theme never flashes white
+const THEME = "try{document.documentElement.classList.toggle('dark',localStorage.getItem('homebot-theme')==='dark')}catch(e){}";
+
 export default function RootLayout({ children }) {
-  return <html lang="en"><body>{children}</body></html>;
+  return <html lang="en" suppressHydrationWarning>
+    <head><script dangerouslySetInnerHTML={{ __html: THEME }}/></head>
+    <body className="antialiased"><TooltipProvider>{children}</TooltipProvider></body>
+  </html>;
 }

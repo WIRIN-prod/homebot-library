@@ -24,11 +24,13 @@ const api = (page, path, body) => page.evaluate(async ([path, body]) => {
 }, [path, body]);
 const login = async (page) => { assert.equal(await api(page, '/api/auth/login', { password: 'stage-passphrase-0123' }), 200); await page.reload(); };
 const pane = (page) => page.locator('.chat-pane');
-const side = (page) => page.locator('aside.sidebar');
-const dialog = (page) => page.locator('dialog[open]');
+const side = (page) => page.locator('[data-sidebar="sidebar"]');
+const dialog = (page) => page.locator('[data-slot=dialog-content], [data-slot=alert-dialog-content]');
+const pick = (page, name) => page.getByRole('menuitem', { name }).click();
+const act = async (page, name, what) => { await side(page).getByRole('button', { name: `Actions for ${name}` }).click(); await pick(page, what); };
 const project = (page, name) => side(page).locator('.project', { has: page.locator('.project-name', { hasText: new RegExp(`^${name}`) }) });
 const said = (page, text) => pane(page).locator('.msg-agent', { hasText: text }).last().waitFor({ timeout: 8000 });
-const send = async (page, text) => { await pane(page).getByLabel('Message').fill(text); await pane(page).getByLabel('Send').click(); };
+const send = async (page, text) => { await pane(page).getByRole('textbox', { name: 'Message' }).fill(text); await pane(page).getByLabel('Send').click(); };
 
 try {
   const page = await open({ viewport: { width: 1400, height: 860 } });
@@ -75,7 +77,7 @@ try {
     await page.screenshot({ path: `${SHOTS}/chat-ask.png` });
     await pane(page).getByRole('button', { name: 'Allow', exact: true }).click();
     await said(page, 'All done.');
-    await pane(page).locator('.msg-tool summary').click();
+    await pane(page).locator('.msg-tool [data-slot=trace-collapsible-trigger]').click();
     assert.match(await pane(page).locator('.msg-tool pre').innerText(), /8 passed/);
   });
   await check('answer a question', async () => {
@@ -85,7 +87,7 @@ try {
     await said(page, 'You chose Blue.');
   });
   await check('Enter sends, Stop stops', async () => {
-    await pane(page).getByLabel('Message').fill('wait here');
+    await pane(page).getByRole('textbox', { name: 'Message' }).fill('wait here');
     await page.keyboard.press('Enter');
     await pane(page).getByLabel('Stop').click();
     await pane(page).locator('.msg-note', { hasText: 'Stopped' }).waitFor({ timeout: 8000 });
@@ -94,7 +96,7 @@ try {
   await check('agent text cannot run script or load things; its files open beside the chat', async () => {
     await send(page, 'edit the note');
     await said(page, 'edited');
-    await page.waitForFunction(() => !/working|needs you/.test(document.querySelector('aside .chat-row')?.innerText || ''), null, { timeout: 700 });
+    await page.waitForFunction(() => !/working|needs you/.test(document.querySelector('[data-sidebar="sidebar"] .chat-row')?.innerText || ''), null, { timeout: 700 });
     assert.equal(await page.evaluate(() => window.__pwned), undefined);
     assert.equal(await pane(page).locator('.msg-agent img').count(), 0);
     await pane(page).locator('.msg-link', { hasText: 'the note' }).click();
@@ -105,13 +107,13 @@ try {
   });
   await check('open Codex and a terminal from the project; all stay after a reload', async () => {
     await project(page, 'Notes').getByRole('button', { name: 'New in Notes' }).click();
-    await project(page, 'Notes').locator('.project-add').getByRole('button', { name: 'Codex' }).click();
+    await pick(page, 'Codex');
     await pane(page).locator('.chat-empty').waitFor({ timeout: 8000 });
     await send(page, 'hello codex');
     await said(page, 'You said: hello codex');
     await project(page, 'Notes').getByRole('button', { name: 'New in Notes' }).click();
-    await project(page, 'Notes').locator('.project-add').getByRole('button', { name: 'Terminal' }).click();
-    await page.waitForFunction(() => document.querySelector('dialog[open] input[required]:not([pattern])')?.value);
+    await pick(page, 'Terminal');
+    await page.waitForFunction(() => document.querySelector('#term-folder')?.value);
     await dialog(page).getByLabel('Name').fill('shell');
     await dialog(page).getByRole('button', { name: 'Start session' }).click();
     await page.waitForURL(/term=shell/);
@@ -123,17 +125,17 @@ try {
     await page.evaluate(() => fetch('/tmux/api/sessions/shell', { method: 'DELETE' }));
   });
   await check('rename, close, find it in History and reopen it', async () => {
-    await side(page).getByRole('button', { name: 'Rename hello codex' }).click();
+    await act(page, 'hello codex', 'Rename');
     await dialog(page).getByLabel('Name').fill('second opinion');
     await dialog(page).getByRole('button', { name: 'Save' }).click();
-    await side(page).getByRole('button', { name: 'Close second opinion' }).click();
+    await act(page, 'second opinion', 'Close');
     assert.match(await dialog(page).innerText(), /stays in History/);
     await dialog(page).getByRole('button', { name: 'Close session' }).click();
     await side(page).locator('.chat-row', { hasText: 'second opinion' }).waitFor({ state: 'detached' });
-    await side(page).getByRole('button', { name: 'HISTORY' }).click();
+    await side(page).getByRole('button', { name: 'History' }).click();
     await side(page).locator('.past-row', { hasText: 'hello codex' }).click();
     await said(page, 'You said: hello codex');
-    assert.equal(await pane(page).getByLabel('Message').count(), 0);
+    assert.equal(await pane(page).getByRole('textbox', { name: 'Message' }).count(), 0);
     await pane(page).getByRole('button', { name: 'Reopen as session' }).click();
     await page.waitForURL(/s=s_/);
     await send(page, 'and again');
@@ -151,7 +153,7 @@ try {
   await check('phone: open a session from the drawer, nothing spills sideways', async () => {
     await phone.getByLabel(/Toggle navigation/).click();
     await phone.screenshot({ path: `${SHOTS}/projects-phone.png` });
-    await phone.locator('aside .chat-row', { hasText: 'please run the tests' }).locator('.session-open').click();
+    await side(phone).locator('.chat-row', { hasText: 'please run the tests' }).locator('.session-open').click();
     await said(phone, 'You chose Blue.');
     await send(phone, 'run once more');
     await pane(phone).getByRole('button', { name: 'Deny' }).waitFor({ timeout: 8000 });

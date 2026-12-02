@@ -3,6 +3,9 @@
 // Every agent on this server: the sidebar list, and telling you when one needs you or finishes.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { X } from 'lucide-react';
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { Button } from '@/components/ui/button';
+import StatusDot from './status-dot';
 import { agentNews, listAgents } from '../../lib/terminal/agents';
 import { agentsOf } from '../../lib/chat';
 
@@ -95,14 +98,14 @@ function Notice({ notice, onOpen, onDismiss }) {
     const timer = setTimeout(() => onDismiss(notice.id), 10000);
     return () => clearTimeout(timer);
   }, [notice.id, notice.kind, onDismiss]);
-  return <div className={`notice ${notice.kind}`}>
-    <span className={`session-dot ${notice.kind === 'blocked' ? 'asking' : 'finished'}`}/>
-    <span className="notice-copy"><b>{headline(notice)}</b>{notice.line && <small>{notice.line}</small>}</span>
-    <button className="notice-open" onClick={() => { onDismiss(notice.id); onOpen(notice); }}>Open</button>
-    <button className="session-tool" onClick={() => onDismiss(notice.id)} aria-label="Dismiss"><X size={14}/></button>
-  </div>;
+  return <Alert className={`notice pointer-events-auto flex items-center gap-3 bg-popover shadow-lg ${notice.kind === 'blocked' ? 'border-warning' : ''}`}>
+    <StatusDot state={notice.kind === 'blocked' ? 'asking' : 'finished'}/>
+    <div className="min-w-0 flex-1"><AlertTitle className="truncate">{headline(notice)}</AlertTitle>{notice.line && <AlertDescription className="truncate">{notice.line}</AlertDescription>}</div>
+    <Button size="sm" onClick={() => { onDismiss(notice.id); onOpen(notice); }}>Open</Button>
+    <Button variant="ghost" size="icon-sm" onClick={() => onDismiss(notice.id)} aria-label="Dismiss"><X/></Button>
+  </Alert>;
 }
 
 export function Notices({ notices, onOpen, onDismiss }) {
-  return <div className="notices" role="status" aria-live="polite">{notices.map((n) => <Notice key={n.id} notice={n} onOpen={onOpen} onDismiss={onDismiss}/>)}</div>;
+  return <div className="pointer-events-none fixed right-4 bottom-4 z-50 flex w-[min(24rem,calc(100vw-2rem))] flex-col gap-2 max-sm:top-24 max-sm:bottom-auto" role="status" aria-live="polite">{notices.map((n) => <Notice key={n.id} notice={n} onOpen={onOpen} onDismiss={onDismiss}/>)}</div>;
 }

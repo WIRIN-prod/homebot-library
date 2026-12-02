@@ -3,10 +3,18 @@
 // The frame around Files and Terminal: top bar, sidebar, search and the address bar (?path= ?file= ?term=).
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import {
-  ArrowRight, Bot, BookOpenText, Check, ChevronDown, ChevronRight, Code2, Command, FileText, Folder, FolderPlus, GalleryVerticalEnd, Home,
-  LogOut, Menu, Moon, PanelLeftClose, PanelLeftOpen, Search, ShieldCheck, SquareTerminal, Sun, X, File,
-} from 'lucide-react';
+import { Bot, ChevronRight, Code2, FileText, Folder, FolderPlus, Home, LogOut, Moon, Search, SquareTerminal, Sun, File, FolderKanban } from 'lucide-react';
+import { toast as sonner } from 'sonner';
+import { Button } from '@/components/ui/button';
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
+import { Command, CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command';
+import { Empty, EmptyContent, EmptyHeader, EmptyTitle } from '@/components/ui/empty';
+import { Kbd } from '@/components/ui/kbd';
+import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from '@/components/ui/resizable';
+import { Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupContent, SidebarGroupLabel, SidebarHeader, SidebarInset, SidebarMenu, SidebarMenuAction, SidebarMenuButton, SidebarMenuItem, SidebarMenuSkeleton, SidebarMenuSub, SidebarProvider, SidebarRail, useSidebar } from '@/components/ui/sidebar';
+import { Skeleton } from '@/components/ui/skeleton';
+import { Toaster } from '@/components/ui/sonner';
+import NavButton from './nav';
 import Files, { FILE_ICON, parentOf } from './files';
 import TerminalPane from './terminal-pane';
 import { SessionDialog, useSessions } from './sessions';
@@ -17,8 +25,6 @@ import ChatPane from './chat';
 import { ChatDialog, PastChats, ProjectDialog, ProjectList, useWorkspace } from './projects';
 import { agentApi, projectFor, relOf } from '../../lib/chat';
 
-function LoginStatus() { return <span className="safe-status"><span className="status-pip"/> PRIVATE SESSION</span>; }
-
 const readRoute = () => { const q = new URLSearchParams(location.search); return { path: q.get('path'), file: q.get('file') || '', term: q.get('term') || '', chat: q.get('chat') || '', s: q.get('s') || '' }; };
 const toUrl = ({ path, file, term, chat, s }) => {
   const q = new URLSearchParams();
@@ -28,11 +34,29 @@ const toUrl = ({ path, file, term, chat, s }) => {
   if (s) q.set('s', s);
   return q.size ? `/?${q}` : '/';
 };
-const clampSplit = (n) => Math.max(25, Math.min(75, n));
+const readSplit = () => { try { return Math.max(25, Math.min(75, Number(localStorage.getItem('homebot-split')) || 50)); } catch { return 50; } };
+
+// the phone drawer closes when you go somewhere
+function CloseDrawer({ signal }) {
+  const { setOpenMobile } = useSidebar();
+  useEffect(() => { setOpenMobile(false); }, [signal]); // eslint-disable-line react-hooks/exhaustive-deps
+  return null;
+}
+
+// below this a file and a chat do not fit side by side
+function useNarrow() {
+  const [narrow, setNarrow] = useState(false);
+  useEffect(() => {
+    const query = matchMedia('(max-width: 999px)');
+    const set = () => setNarrow(query.matches);
+    set(); query.addEventListener('change', set);
+    return () => query.removeEventListener('change', set);
+  }, []);
+  return narrow;
+}
 
 export default function Shell({ hostRoot }) {
   const router = useRouter();
-  const searchRef = useRef(null);
   const [route, setRoute] = useState(null);
   const [rootEntries, setRootEntries] = useState(null);
   const [navExpanded, setNavExpanded] = useState({});
@@ -42,16 +66,13 @@ export default function Shell({ hostRoot }) {
   const [searching, setSearching] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [hidden, setHidden] = useState(false);
-  const [sidebarOpen, setSidebarOpen] = useState(true);
-  const [mobileNav, setMobileNav] = useState(false);
-  const [theme, setTheme] = useState('light');
+  const [moves, setMoves] = useState(0);
+  const [theme, setTheme] = useState(null);
   const [recent, setRecent] = useState([]);
-  const [toast, setToast] = useState('');
   const [dialog, setDialog] = useState(null);
-  const [split, setSplit] = useState(50);
   const [tabs, setTabs] = useState(null);
   const [goto, setGoto] = useState(null);
-  const mainRef = useRef(null);
+  const narrow = useNarrow();
   const seen = useRef(new Set());
   const { sessions, loaded, error, refresh } = useSessions();
   const workspace = useWorkspace();
@@ -66,20 +87,18 @@ export default function Shell({ hostRoot }) {
     if ('file' in changes && !('path' in changes)) next.path = null;
     if ('path' in changes && !('file' in changes)) next.file = '';
     history[replace ? 'replaceState' : 'pushState']({}, '', toUrl(next));
-    setRoute(next); setMobileNav(false);
+    setRoute(next); setMoves((n) => n + 1);
   }, []);
   // already on it: no extra Back step
-  const openSession = useCallback((name) => (readRoute().term === name ? setMobileNav(false) : navigate({ term: name })), [navigate]);
-  const openChat = useCallback((id) => (readRoute().s === id ? setMobileNav(false) : navigate({ s: id })), [navigate]);
-  const openPast = useCallback((id) => (readRoute().chat === id ? setMobileNav(false) : navigate({ chat: id })), [navigate]);
+  const openSession = useCallback((name) => (readRoute().term === name ? setMoves((n) => n + 1) : navigate({ term: name })), [navigate]);
+  const openChat = useCallback((id) => (readRoute().s === id ? setMoves((n) => n + 1) : navigate({ s: id })), [navigate]);
+  const openPast = useCallback((id) => (readRoute().chat === id ? setMoves((n) => n + 1) : navigate({ chat: id })), [navigate]);
   const openAgent = useCallback((a) => { if (a.chat) return openChat(a.key); setGoto({ session: a.session, window: a.window, pane: a.pane }); openSession(a.session); }, [openSession, openChat]);
-  const openSearch = () => { setSearchOpen(true); setTimeout(()=>searchRef.current?.focus(),20); };
+  const openSearch = () => setSearchOpen(true);
   const goHome = () => navigate({ path: '', term: '', chat: '', s: '' });
-  const resize = (percent) => { const next = clampSplit(percent); setSplit(next); try { localStorage.setItem('homebot-split', next); } catch {} };
 
   useEffect(() => {
     try { setTheme(localStorage.getItem('homebot-theme') || 'light'); setRecent(JSON.parse(localStorage.getItem('homebot-recent')||'[]')); } catch {}
-    setSplit(clampSplit(Number(localStorage.getItem('homebot-split')) || 50));
     try { setTabs(JSON.parse(localStorage.getItem('homebot-tabs') || '[]')); } catch { setTabs([]); }
     setRoute(readRoute());
     const onPop = () => setRoute(readRoute());
@@ -90,14 +109,13 @@ export default function Shell({ hostRoot }) {
         return;
       }
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase()==='k') { event.preventDefault(); openSearch(); }
-      if (event.key==='/' && !['INPUT','TEXTAREA'].includes(document.activeElement?.tagName)) { event.preventDefault(); setSearchOpen(true); searchRef.current?.focus(); }
-      if (event.key==='Escape') { setSearchOpen(false); setSearch(''); }
+      if (event.key==='/' && !['INPUT','TEXTAREA'].includes(document.activeElement?.tagName)) { event.preventDefault(); setSearchOpen(true); }
     };
     window.addEventListener('popstate',onPop); window.addEventListener('keydown',onKey,true);
     return ()=>{window.removeEventListener('popstate',onPop);window.removeEventListener('keydown',onKey,true)};
   }, []);
 
-  useEffect(()=>{document.documentElement.dataset.theme=theme;try{localStorage.setItem('homebot-theme',theme)}catch{}},[theme]);
+  useEffect(()=>{if(!theme)return;document.documentElement.classList.toggle('dark',theme==='dark');try{localStorage.setItem('homebot-theme',theme)}catch{}},[theme]);
   useEffect(()=>{
     setNavChildren({}); setNavExpanded({});
     fetch(`/api/files?path=&hidden=${hidden}`,{cache:'no-store'}).then(r=>r.json()).then(data=>setRootEntries(data.entries||[])).catch(()=>setRootEntries([]));
@@ -110,7 +128,7 @@ export default function Shell({ hostRoot }) {
 
   const sessionHits = useMemo(()=>sessions.filter(s=>s.name.toLowerCase().includes(search.trim().toLowerCase())).slice(0,5),[sessions,search]);
 
-  const showToast = useCallback((message) => { setToast(message); setTimeout(()=>setToast(''),1800); }, []);
+  const showToast = useCallback((message) => { sonner(message); }, []);
   async function logout() { await fetch('/api/auth/logout',{method:'POST'}); router.refresh(); }
   function choose(result) { setSearchOpen(false);setSearch('');setResults([]);navigate(result.kind==='folder'?{path:result.path}:{file:result.path}); }
   function opened(filePath) {
@@ -159,7 +177,7 @@ export default function Shell({ hostRoot }) {
   }, [term, tabs, openSession]);
   const { notices, dismiss, ...agentList } = useAgents({ sessions, chats: workspace.sessions, loaded: loaded || workspace.loaded, term: term || sid, onOpen: openAgent });
 
-  if (!route) return <div className="reader-shell"/>;
+  if (!route) return <div className="h-dvh bg-background"/>;
   const { file } = route;
   const path = route.path || '';
   const side = term || sid || past; // what sits beside the files
@@ -181,76 +199,110 @@ export default function Shell({ hostRoot }) {
     catch (e) { showToast(e.message); }
   }
 
-  function renderLibraryEntry(item,depth=0){
-    if(item.kind==='folder'){
-      const isOpen=Boolean(navExpanded[item.path]);
-      return <div className="library-tree-node" key={item.path}><div className={`library-tree-row ${showFiles&&(currentFolder===item.path||currentFolder.startsWith(item.path+'/'))?'nav-current':''}`} style={{'--depth':`${depth*12}px`}}><button className="library-entry-button" onClick={()=>navigate({path:item.path})} title={item.path}><Folder size={15}/><span>{item.name}</span></button><button className="tree-expand" onClick={()=>toggleNavFolder(item.path)} title={isOpen?'Collapse folder':'Expand folder'}>{isOpen?<ChevronDown size={13}/>:<ChevronRight size={13}/>}</button></div>{isOpen&&(navChildren[item.path]||[]).map(child=>renderLibraryEntry(child,depth+1))}</div>;
+  function libraryEntry(item) {
+    if (item.kind === 'folder') {
+      const isOpen = Boolean(navExpanded[item.path]);
+      return <Collapsible key={item.path} open={isOpen} onOpenChange={() => toggleNavFolder(item.path)} render={<SidebarMenuItem/>}>
+        <SidebarMenuButton isActive={showFiles && currentFolder === item.path} onClick={() => navigate({ path: item.path })} title={item.path}><Folder/><span>{item.name}</span></SidebarMenuButton>
+        <CollapsibleTrigger render={<SidebarMenuAction/>} aria-label={`${isOpen ? 'Collapse' : 'Expand'} ${item.name}`}><ChevronRight className={isOpen ? 'rotate-90' : ''}/></CollapsibleTrigger>
+        <CollapsibleContent><SidebarMenuSub className="mr-0 pr-0">{(navChildren[item.path] || []).map(libraryEntry)}</SidebarMenuSub></CollapsibleContent>
+      </Collapsible>;
     }
-    const Icon=FILE_ICON[item.kind]||File;
-    return <button key={item.path} className={`library-file-link ${file===item.path?'file-link-active':''}`} style={{'--depth':`${depth*12}px`}} onClick={()=>navigate({file:item.path})} title={item.path}><Icon size={14}/><span>{item.name}</span></button>;
+    const Icon = FILE_ICON[item.kind] || File;
+    return <SidebarMenuItem key={item.path}><SidebarMenuButton isActive={file === item.path} onClick={() => navigate({ file: item.path })} title={item.path}><Icon/><span>{item.name}</span></SidebarMenuButton></SidebarMenuItem>;
   }
 
-  return <div className="reader-shell" data-theme={theme}>
-    <header className="topbar">
-      <button className={`mobile-menu icon-button ${agentList.waiting?'needs-you':''}`} aria-label={agentList.waiting?'Toggle navigation: an agent needs you':'Toggle navigation'} onClick={()=>setMobileNav(!mobileNav)}><Menu size={19}/></button>
-      <button className="brand-lockup" onClick={goHome}><span className="brand-mark"><GalleryVerticalEnd size={18}/></span><span className="brand-title">homebot<span>library</span></span></button>
-      <div className="topbar-divider"/>
-      <div className="global-search-wrap">
-        <Search size={17}/><input ref={searchRef} value={search} onFocus={()=>setSearchOpen(true)} onChange={e=>{setSearch(e.target.value);setSearchOpen(true)}} placeholder="Search your library…" aria-label="Search your files"/>
-        {search?<button className="search-clear" onClick={()=>{setSearch('');setResults([]);searchRef.current?.focus()}} aria-label="Clear search"><X size={15}/></button>:<kbd><Command size={11}/> K</kbd>}
-        {searchOpen&&search.trim().length>1&&<div className="search-popover"><div className="popover-head"><span>{searching?'SEARCHING…':`${results.length}${results.length===120?'+':''} MATCHES`}</span><button onClick={()=>setSearchOpen(false)}><X size={14}/></button></div>{sessionHits.map(s=><button className="search-result" key={'s:'+s.name} onClick={()=>{setSearchOpen(false);setSearch('');openSession(s.name)}}><span className="file-icon folder"><SquareTerminal size={16}/></span><span className="result-copy"><b>{s.name}</b><small>Terminal session</small></span><ArrowRight size={14}/></button>)}{results.length?results.slice(0,12).map(item=>{const Icon=item.kind==='folder'?Folder:(FILE_ICON[item.kind]||File);return <button className="search-result" key={item.path} onClick={()=>choose(item)}><span className={`file-icon ${item.kind}`}><Icon size={16}/></span><span className="result-copy"><b>{item.name}</b><small>{item.path}</small></span><ArrowRight size={14}/></button>}):sessionHits.length?null:<div className="search-empty">{searching?'Finding matching files…':'No matching files found.'}</div>}<div className="popover-foot">Searches names across your library <span>ESC to close</span></div></div>}
-      </div>
-      <div className="topbar-spacer"/>
-      <LoginStatus/>
-      <button className="icon-button theme-toggle" title={theme==='light'?'Switch to dark theme':'Switch to light theme'} onClick={()=>setTheme(theme==='light'?'dark':'light')}>{theme==='light'?<Moon size={17}/>:<Sun size={17}/>}</button>
-      <button className="icon-button logout-button" title="Lock library" onClick={logout}><LogOut size={17}/></button>
-      <div className="avatar">W</div>
-    </header>
+  const section = (label, children, open = false) => <Collapsible defaultOpen={open} render={<SidebarGroup/>}>
+    <SidebarGroupLabel render={<CollapsibleTrigger/>} className="group/section cursor-pointer"><span className="flex-1 text-left">{label}</span><ChevronRight className="group-data-panel-open/section:rotate-90"/></SidebarGroupLabel>
+    <CollapsibleContent><SidebarGroupContent>{children}</SidebarGroupContent></CollapsibleContent>
+  </Collapsible>;
 
-    <div className={`app-body ${sidebarOpen?'':'app-body-collapsed'}`}>
-      <aside className={`sidebar ${sidebarOpen?'':'sidebar-collapsed'} ${mobileNav?'mobile-open':''}`}>
-        <div className="sidebar-topline"><span>YOUR WORKSPACE</span><button className="icon-button sidebar-collapse" onClick={()=>setSidebarOpen(!sidebarOpen)} title={sidebarOpen?'Collapse sidebar':'Expand sidebar'}>{sidebarOpen?<PanelLeftClose size={16}/>:<PanelLeftOpen size={16}/>}</button></div>
-        <button className={`nav-link ${!side&&!path&&!file?'nav-active':''}`} onClick={goHome}><Home size={17}/><span>All files</span></button>
-        <button className="nav-link" onClick={()=>setProjectDialog({cwd:hereOnDisk})}><FolderPlus size={17}/><span>New project</span></button>
-        <button className="nav-link" onClick={openSearch}><Search size={17}/><span>Search</span><kbd>/</kbd></button>
+  const filesShown = showFiles && !(side && narrow);
+  const sideShown = Boolean(side);
+  const navFor = <NavButton waiting={agentList.waiting}/>;
+  const here = (folder) => {
+    const cwd = hostPath(hostRoot, folder);
+    const holder = projectFor(projects, cwd)?.id;
+    const button = (label, text, Icon, onClick) => <Button variant="outline" size="sm" onClick={onClick} aria-label={label} title={label}><Icon data-icon="inline-start"/><span className="@max-3xl:hidden">{text}</span></Button>;
+    return <>
+      {button('Open Claude here', 'Claude', Bot, () => startChat('claude', cwd, holder))}
+      {button('Open Codex here', 'Codex', Code2, () => startChat('codex', cwd, holder))}
+      {button('Open terminal here', 'Terminal', SquareTerminal, () => setDialog({ type: 'new', cwd, project: holder }))}
+      {!projects.some((p) => p.cwd === cwd) && button('Make this folder a project', 'Add project', FolderPlus, () => setProjectDialog({ cwd }))}
+    </>;
+  };
+
+  return <SidebarProvider className="h-dvh overflow-hidden" style={{ '--sidebar-width': '17rem' }}>
+    <CloseDrawer signal={moves}/>
+    <Sidebar>
+      <SidebarHeader>
+        <SidebarMenu>
+          <SidebarMenuItem><SidebarMenuButton size="lg" onClick={goHome}>
+            <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-sidebar-primary text-sidebar-primary-foreground"><FolderKanban/></div>
+            <div className="min-w-0"><div className="truncate font-medium">Homebot</div><div className="truncate text-xs text-muted-foreground">Private library</div></div>
+          </SidebarMenuButton></SidebarMenuItem>
+          <SidebarMenuItem><SidebarMenuButton isActive={!side && !path && !file} onClick={goHome}><Home/><span>All files</span></SidebarMenuButton></SidebarMenuItem>
+          <SidebarMenuItem><SidebarMenuButton onClick={openSearch}><Search/><span>Search</span><Kbd className="ml-auto">/</Kbd></SidebarMenuButton></SidebarMenuItem>
+        </SidebarMenu>
+      </SidebarHeader>
+      <SidebarContent>
         <ProjectList workspace={workspace} terminals={{sessions,error}} notify={agentList} activeChat={sid} activeTerm={term} folder={showFiles?hereOnDisk:''}
           onFolder={browse} onStart={(provider,p)=>startChat(provider,p.cwd||hereOnDisk,p.id)} onTerminal={(p)=>setDialog({type:'new',cwd:p.cwd||hereOnDisk,project:p.id})}
           onOpenChat={openChat} onEditChat={setChatDialog} onOpenTerm={openSession} onGo={openAgent} onEditTerm={setDialog} onEditProject={setProjectDialog}/>
         <PastChats openChats={new Set(workspace.sessions.map((s)=>s.chat))} active={past} onOpen={openPast}/>
-        <div className="side-section"><div className="section-label"><span>LIBRARY</span><span className="count-pill">{rootEntries?.length??0}</span></div>
-          {rootEntries===null?<div className="skeleton-nav"><i/><i/><i/></div>:rootEntries.length?rootEntries.map(item=>renderLibraryEntry(item)):<div className="library-empty">No viewable files found.</div>}
-        </div>
-        <div className="side-section recent-section"><div className="section-label"><span>RECENTLY OPENED</span><BookOpenText size={13}/></div>
-          {recent.length?recent.slice(0,5).map(item=><button key={item} className="recent-link" onClick={()=>navigate({file:item})}><span className="recent-mark"><FileText size={14}/></span><span><b>{item.split('/').pop()}</b><small>{parentOf(item)||'Library'}</small></span></button>):<div className="recent-empty">Files you open will appear here.</div>}
-        </div>
-        <div className="sidebar-bottom"><div className="storage-card"><div className="storage-icon"><ShieldCheck size={17}/></div><div><b>Your space is private</b><small>Files stay on this server</small></div><span className="storage-status"/></div><div className="sidebar-version">HOME BOT <span>•</span> PERSONAL LIBRARY</div></div>
-      </aside>
+        {section('Files', <SidebarMenu>{rootEntries === null ? <><SidebarMenuSkeleton showIcon/><SidebarMenuSkeleton showIcon/></> : rootEntries.map(libraryEntry)}</SidebarMenu>)}
+        {recent.length > 0 && section('Recently opened', <SidebarMenu>{recent.map((item) => <SidebarMenuItem key={item}><SidebarMenuButton onClick={() => navigate({ file: item })} title={item}><FileText/><span>{item.split('/').pop()}</span></SidebarMenuButton></SidebarMenuItem>)}</SidebarMenu>)}
+      </SidebarContent>
+      <SidebarFooter>
+        <SidebarMenu>
+          <SidebarMenuItem><SidebarMenuButton onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>{theme === 'dark' ? <Sun/> : <Moon/>}<span>{theme === 'dark' ? 'Light theme' : 'Dark theme'}</span></SidebarMenuButton></SidebarMenuItem>
+          <SidebarMenuItem><SidebarMenuButton onClick={logout}><LogOut/><span>Lock library</span></SidebarMenuButton></SidebarMenuItem>
+        </SidebarMenu>
+      </SidebarFooter>
+      <SidebarRail/>
+    </Sidebar>
 
-      <main ref={mainRef} className={`main-pane ${term?'has-term':''} ${sid||past?'has-term has-chat':''}`} style={{'--split':`${split}%`}}>
-        {showFiles&&<div className={side?'split-files':'files-only'} key="files">
+    <SidebarInset className="min-h-0 min-w-0 overflow-hidden">
+      <ResizablePanelGroup orientation="horizontal" className="min-h-0"
+        defaultLayout={{ files: readSplit(), side: 100 - readSplit() }}
+        onLayoutChanged={(layout) => { if (layout.files && layout.side) try { localStorage.setItem('homebot-split', layout.files); } catch {} }}>
+        {filesShown && <ResizablePanel key="files" id="files" minSize="25%" className="split-files min-w-0">
           <Files path={path} filePath={file} hidden={hidden} theme={theme} onNavigate={navigate} onToggleHidden={()=>setHidden(h=>!h)} onSearch={openSearch} onOpened={opened} toast={showToast}
-            actions={(folder)=>{const cwd=hostPath(hostRoot,folder);const holder=projectFor(projects,cwd)?.id;return <>
-              <button className="here-button" onClick={()=>startChat('claude',cwd,holder)} aria-label="Open Claude here" title="Open Claude here"><Bot size={14}/><span>Claude</span></button>
-              <button className="here-button" onClick={()=>startChat('codex',cwd,holder)} aria-label="Open Codex here" title="Open Codex here"><Code2 size={14}/><span>Codex</span></button>
-              <button className="here-button" onClick={()=>setDialog({type:'new',cwd,project:holder})} aria-label="Open terminal here" title="Open terminal here"><SquareTerminal size={14}/><span>Terminal</span></button>
-              {!projects.some((p)=>p.cwd===cwd)&&<button className="here-button" onClick={()=>setProjectDialog({cwd})} aria-label="Make this folder a project" title="Make this folder a project"><FolderPlus size={14}/><span>Add project</span></button>}
-            </>;}}/>
-        </div>}
-        {side&&showFiles&&<div key="divider" className="split-divider" role="separator" aria-orientation="vertical" aria-label={term?'Resize files and terminal':'Resize files and chat'} aria-valuenow={Math.round(split)} aria-valuemin={25} aria-valuemax={75} tabIndex={0}
-          onKeyDown={(e)=>{if(e.key==='ArrowLeft')resize(split-2);if(e.key==='ArrowRight')resize(split+2)}}
-          onPointerDown={(e)=>e.currentTarget.setPointerCapture(e.pointerId)}
-          onPointerMove={(e)=>{if(!e.currentTarget.hasPointerCapture(e.pointerId))return;const box=mainRef.current.getBoundingClientRect();resize((e.clientX-box.left)/box.width*100)}}/>}
-        {sid&&!chatSession&&<section className="chat-pane" key="gone"><div className="chat-empty">{workspace.loaded?<><b>That session is closed.</b><button className="chat-start" onClick={()=>navigate({s:''},{replace:true})}>Back to files</button></>:<div className="skeleton-nav"><i/><i/></div>}</div></section>}
-        {(chatSession||past)&&<ChatPane key={sid||past} session={chatSession||null} chatId={past} hostRoot={hostRoot} refresh={workspace.refresh} onReopen={reopen}
-          onOpenFile={(rel)=>navigate({file:rel})} onBack={()=>navigate({s:'',chat:'',...(showFiles?{}:{path:currentFolder})})}
-          onShowFiles={showFiles?null:()=>navigate({path:(chatSession&&relOf(hostRoot,chatSession.cwd))||''})}/>}
-        {term&&<TerminalPane key={term} session={term} data={sessions.find((s)=>s.name===term)||null} refresh={refresh}
-          sessions={sessions} tabs={addTab(tabs||[],term)} onSwitch={openSession} onCloseTab={shutTab}
-          goto={goto?.session===term?goto:null} onWent={()=>setGoto(null)} onGone={()=>gone(term)} toast={showToast}
-          onShowFiles={()=>navigate({term:'',...(showFiles?{}:{path:currentFolder})})}
-          onFullWidth={showFiles?()=>navigate({path:null,file:''}):null}/>}
-      </main>
-    </div>
+            nav={navFor} actions={here}/>
+        </ResizablePanel>}
+        {filesShown && sideShown && <ResizableHandle key="divider" withHandle aria-label={term ? 'Resize files and terminal' : 'Resize files and chat'}/>}
+        {sideShown && <ResizablePanel key="side" id="side" minSize="25%" className="min-w-0">
+          {sid&&!chatSession&&(workspace.loaded
+            ? <Empty className="chat-pane h-full"><EmptyHeader><EmptyTitle>That session is closed.</EmptyTitle></EmptyHeader><EmptyContent><Button variant="outline" onClick={()=>navigate({s:''},{replace:true})}>Back to files</Button></EmptyContent></Empty>
+            : <div className="flex flex-col gap-3 p-4"><Skeleton className="h-10 w-2/3"/><Skeleton className="h-24"/></div>)}
+          {(chatSession||past)&&<ChatPane key={sid||past} session={chatSession||null} chatId={past} hostRoot={hostRoot} refresh={workspace.refresh} onReopen={reopen}
+            nav={filesShown ? null : navFor}
+            onOpenFile={(rel)=>navigate({file:rel})} onBack={()=>navigate({s:'',chat:'',...(showFiles?{}:{path:currentFolder})})}
+            onShowFiles={showFiles?null:()=>navigate({path:(chatSession&&relOf(hostRoot,chatSession.cwd))||''})}/>}
+          {term&&<TerminalPane key={term} session={term} data={sessions.find((s)=>s.name===term)||null} refresh={refresh}
+            sessions={sessions} tabs={addTab(tabs||[],term)} onSwitch={openSession} onCloseTab={shutTab}
+            nav={filesShown ? null : navFor}
+            goto={goto?.session===term?goto:null} onWent={()=>setGoto(null)} onGone={()=>gone(term)} toast={showToast}
+            onShowFiles={()=>navigate({term:'',...(showFiles?{}:{path:currentFolder})})}
+            onFullWidth={showFiles&&!narrow?()=>navigate({path:null,file:''}):null}/>}
+        </ResizablePanel>}
+      </ResizablePanelGroup>
+    </SidebarInset>
+
+    <CommandDialog open={searchOpen} onOpenChange={(open) => { setSearchOpen(open); if (!open) setSearch(''); }} title="Search" description="Search files and terminal sessions" className="sm:max-w-lg">
+      <Command shouldFilter={false}>
+        <CommandInput value={search} onValueChange={setSearch} placeholder="Search your library…" aria-label="Search your files"/>
+        <CommandList>
+          <CommandEmpty>{search.trim().length < 2 ? 'Type at least two letters.' : searching ? 'Finding matching files…' : 'No matching files found.'}</CommandEmpty>
+          {search.trim().length > 1 && sessionHits.length > 0 && <CommandGroup heading="Terminal sessions">
+            {sessionHits.map((s) => <CommandItem key={'s:' + s.name} value={'s:' + s.name} onSelect={() => { setSearchOpen(false); setSearch(''); openSession(s.name); }}><SquareTerminal/><span className="truncate">{s.name}</span></CommandItem>)}
+          </CommandGroup>}
+          {search.trim().length > 1 && results.length > 0 && <CommandGroup heading={`${results.length}${results.length === 120 ? '+' : ''} ${results.length === 1 ? 'match' : 'matches'}`}>
+            {results.slice(0, 30).map((item) => { const Icon = item.kind === 'folder' ? Folder : (FILE_ICON[item.kind] || File); return <CommandItem key={item.path} value={item.path} onSelect={() => choose(item)}><Icon/><div className="min-w-0"><div className="truncate">{item.name}</div><div className="truncate text-xs text-muted-foreground">{item.path}</div></div></CommandItem>; })}
+          </CommandGroup>}
+        </CommandList>
+      </Command>
+    </CommandDialog>
     <ChatDialog dialog={chatDialog} projects={projects} onDone={(result)=>{
       setChatDialog(null); if(!result)return; workspace.refresh();
       if(result.closed&&result.closed===sid)navigate({s:''},{replace:true});
@@ -268,6 +320,6 @@ export default function Shell({ hostRoot }) {
       if(result.type==='close'&&term===result.from)navigate({term:''},{replace:true});
     }}/>
     <Notices notices={notices} onOpen={openAgent} onDismiss={dismiss}/>
-    {toast&&<div className="toast"><span><Check size={14}/></span>{toast}</div>}
-  </div>;
+    <Toaster theme={theme || 'light'} position="bottom-center"/>
+  </SidebarProvider>;
 }

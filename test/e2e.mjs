@@ -13,7 +13,10 @@ const errors = [];
 page.on('pageerror', (e) => errors.push(e.message));
 
 const stage = (cmd, env = {}) => execFileSync('test/stage.sh', [cmd], { env: { ...process.env, ...env } });
-const side = () => page.locator('aside.sidebar');
+const side = () => page.locator('[data-sidebar="sidebar"]');
+const modal = () => page.locator('[data-slot=dialog-content], [data-slot=alert-dialog-content]');
+const pick = (name) => page.getByRole('menuitem', { name }).click();
+const act = async (name, what) => { await row(name).getByRole('button', { name: `Actions for ${name}` }).click(); await pick(what); };
 const row = (name) => side().locator('.session-row', { hasText: name });
 const check = async (name, fn) => { await fn(); console.log('ok -', name); };
 const api = (path, method = 'GET', body) => page.evaluate(async ([path, method, body]) => {
@@ -93,18 +96,18 @@ try {
   await check('new, rename and close a session', async () => {
     await api('/tmux/api/sessions/made', 'DELETE'); await api('/tmux/api/sessions/renamed', 'DELETE');
     await side().getByRole('button', { name: 'New in No project' }).click();
-    await side().locator('.project-add').getByRole('button', { name: 'Terminal' }).click();
-    const dialog = page.locator('dialog[open]');
+    await pick('Terminal');
+    const dialog = modal();
     await dialog.getByLabel('Name').fill('made');
     await dialog.getByRole('button', { name: 'Start session' }).click();
     await page.waitForURL(/term=made/);
     await page.locator('.xterm').waitFor();
-    await row('made').getByRole('button', { name: 'Rename made' }).click();
+    await act('made', 'Rename');
     await dialog.getByLabel('Name').fill('renamed');
     await dialog.getByRole('button', { name: 'Rename' }).click();
     await row('renamed').waitFor();
     await page.waitForURL(/term=renamed/);
-    await row('renamed').getByRole('button', { name: 'Close renamed' }).click();
+    await act('renamed', 'Close');
     assert.match(await dialog.innerText(), /will stop/);
     await dialog.getByRole('button', { name: 'Close session' }).click();
     await row('renamed').waitFor({ state: 'detached' });
@@ -123,8 +126,8 @@ try {
     await api('/tmux/api/sessions/here', 'DELETE'); // left over from a failed run
     await page.goto(`${BASE}/?path=${encodeURIComponent(FOLDER)}`);
     await page.getByRole('button', { name: 'Open terminal here' }).click();
-    const dialog = page.locator('dialog[open]');
-    await page.waitForFunction(() => document.querySelector('dialog[open] input[required]:not([pattern])')?.value); // filled just after it opens
+    const dialog = modal();
+    await page.waitForFunction(() => document.querySelector('#term-folder')?.value); // filled just after it opens
     assert.equal(await dialog.getByLabel('Folder').inputValue(), `${DOCS}/${FOLDER}`);
     await dialog.getByLabel('Name').fill('here');
     await dialog.getByRole('button', { name: 'Start session' }).click();
@@ -162,10 +165,14 @@ try {
     await shows(/echo a\/b/);
     await page.keyboard.press('Control+a'); await page.keyboard.press('Control+k');
     await page.waitForTimeout(300);
-    assert.equal(await page.locator('.global-search-wrap input').evaluate((i) => i === document.activeElement), false);
+    assert.equal(await page.locator('[data-slot=command-input]').count(), 0);
+    await page.keyboard.press('Control+b'); // tmux's prefix, not the sidebar's shortcut
+    await page.waitForTimeout(400);
+    assert.equal(await page.locator('[data-slot=sidebar][data-state]').getAttribute('data-state'), 'expanded');
+    await page.keyboard.press('Control+b');
     assert.doesNotMatch(await screen(), /echo a\/b/);
     await page.keyboard.press('Control+Shift+K');
-    await page.waitForFunction(() => document.activeElement?.closest('.global-search-wrap'));
+    await page.waitForFunction(() => document.activeElement?.matches('[data-slot=command-input]'));
     await page.keyboard.press('Escape');
   });
   await check('phone: terminal alone, back to files, no sideways scroll', async () => {
@@ -350,10 +357,10 @@ try {
     await page.goto(`${BASE}/?term=e2e`);
     await page.waitForTimeout(3000);
     await enter('bot');
-    await page.locator('.mobile-menu.needs-you').waitFor({ timeout: 15000 });
+    await page.locator('[aria-label="Toggle navigation: an agent needs you"]').waitFor({ timeout: 15000 });
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth) <= 390);
     await page.screenshot({ path: `${process.env.STAGE_DIR || '/tmp/homebot-stage'}/phone-agents.png` });
-    await page.locator('.mobile-menu').click();
+    await page.getByRole('button', { name: /Toggle navigation/ }).click();
     await page.waitForTimeout(500);
     await page.screenshot({ path: `${process.env.STAGE_DIR || '/tmp/homebot-stage'}/phone-agent-list.png` });
     await page.setViewportSize({ width: 1400, height: 860 });
@@ -366,7 +373,7 @@ try {
     await page.goto(`${BASE}/?term=e2e`);
     await page.locator('.xterm').waitFor();
     assert.equal(await api('/api/auth/logout', 'POST'), 200);
-    await page.locator('.login-card').waitFor({ timeout: 10000 });
+    await page.locator('#password').waitFor({ timeout: 10000 });
   });
   await check('an outage says so in the pane, and coming back online reconnects at once', async () => {
     assert.equal(await api('/api/auth/login', 'POST', { password: 'stage-passphrase-0123' }), 200);

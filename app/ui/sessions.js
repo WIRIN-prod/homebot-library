@@ -1,7 +1,14 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { Pencil, X } from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
+import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
+import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Field, FieldGroup, FieldLabel } from '@/components/ui/field';
+import { Input } from '@/components/ui/input';
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import SessionRow from './session-row';
+import { Problem, ProjectSelect, useLast } from './forms';
 import { tmux } from '../../lib/terminal/api';
 import { wantsHiddenUpdates } from './agents';
 import { listAgents, STATE_LABEL } from '../../lib/terminal/agents';
@@ -23,32 +30,23 @@ export function useSessions() {
 
 const folderName = (cwd = '') => cwd.split('/').filter(Boolean).pop() || '/';
 
-export function SessionList({ sessions, loaded, error, active, onOpen, onGo, onRename, onClose }) {
+export function SessionList({ sessions, active, onOpen, onGo, onRename, onClose }) {
   const list = [...sessions].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true })); // a stable order
-  return <>
-    {error && <div className="session-note" role="status">{error}</div>}
-    {!error && loaded && !list.length && <div className="session-note">No sessions yet. Press + to start one.</div>}
-    {list.map((s) => {
-      const win = s.windows.find((w) => w.active) || s.windows[0];
-      const asking = s.windows.some((w) => w.prompt), running = s.windows.some((w) => w.running);
-      // an agent inside says more than the program name; one that is asking is where a tap goes
-      const agents = listAgents([s]);
-      const agent = agents.find((a) => a.state === 'blocked') || agents[0];
-      return <div className={`session-row ${active === s.name ? 'session-current' : ''}`} key={s.name}>
-        <button className="session-open" onClick={() => (agent?.state === 'blocked' && onGo ? onGo(agent) : onOpen(s.name))}>
-          <span className={`session-dot ${asking ? 'asking' : running ? 'running' : agent?.state === 'done' ? 'finished' : ''}`} role="img" aria-label={asking ? 'Needs you' : running ? 'Running' : 'Idle'}/>
-          <span className="session-copy"><b>{s.name}</b><small>{agent ? <>{agent.agent} · <em className={agent.state}>{STATE_LABEL[agent.state]}</em>{agent.line && ` · ${agent.line}`}</> : win?.running ? win.cmd : `Terminal · ${folderName(win?.cwd)}`}</small></span>
-        </button>
-        <button className="session-tool" onClick={() => onRename(s.name)} aria-label={`Rename ${s.name}`}><Pencil size={13}/></button>
-        <button className="session-tool" onClick={() => onClose(s.name)} aria-label={`Close ${s.name}`}><X size={14}/></button>
-      </div>;
-    })}
-  </>;
+  return list.map((s) => {
+    const win = s.windows.find((w) => w.active) || s.windows[0];
+    const asking = s.windows.some((w) => w.prompt), running = s.windows.some((w) => w.running);
+    // an agent inside says more than the program name; one that is asking is where a tap goes
+    const agents = listAgents([s]);
+    const agent = agents.find((a) => a.state === 'blocked') || agents[0];
+    return <SessionRow key={s.name} name={s.name} active={active === s.name} state={asking ? 'asking' : running ? 'running' : agent?.state === 'done' ? 'finished' : ''}
+      onOpen={() => (agent?.state === 'blocked' && onGo ? onGo(agent) : onOpen(s.name))} onRename={() => onRename(s.name)} onClose={() => onClose(s.name)}>
+      {agent ? <>{agent.agent} · <em className={`not-italic ${agent.state === 'blocked' ? 'blocked font-medium text-warning' : ''}`}>{STATE_LABEL[agent.state]}</em>{agent.line && ` · ${agent.line}`}</> : win?.running ? win.cmd : `Terminal · ${folderName(win?.cwd)}`}
+    </SessionRow>;
+  });
 }
 
 // dialog: { type: 'new', cwd?, project? } | { type: 'rename' | 'close', name, project? } | null
 export function SessionDialog({ dialog, hostRoot, projects, onDone }) {
-  const ref = useRef(null);
   const [name, setName] = useState('');
   const [cwd, setCwd] = useState('');
   const [cmd, setCmd] = useState('');
@@ -58,14 +56,13 @@ export function SessionDialog({ dialog, hostRoot, projects, onDone }) {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    if (!dialog) { ref.current.close(); return; }
+    if (!dialog) return;
     setName(dialog.type === 'rename' ? dialog.name : ''); setCwd(dialog.cwd || hostRoot); setCmd(''); setProject(dialog.project || ''); setError(''); setBusy(false);
     if (dialog.type === 'new') tmux('/api/presets').then(setPresets, (e) => setError(e.message));
-    ref.current.showModal();
   }, [dialog, hostRoot]);
 
   async function submit(event) {
-    event.preventDefault();
+    event?.preventDefault();
     setBusy(true); setError('');
     const session = `/api/sessions/${encodeURIComponent(dialog.name || '')}`;
     try {
@@ -83,26 +80,38 @@ export function SessionDialog({ dialog, hostRoot, projects, onDone }) {
     } catch (e) { setError(e.message); setBusy(false); }
   }
 
-  const type = dialog?.type;
-  return <dialog className="session-dialog" ref={ref} onClose={() => { if (dialog) onDone(null); }} aria-labelledby="session-dialog-title">
-    <form onSubmit={submit}>
-      <h2 id="session-dialog-title">{type === 'rename' ? 'Rename session' : type === 'close' ? `Close ${dialog.name}?` : 'New session'}</h2>
-      {type === 'close' ? <p>Programs running in this session will stop.</p> : <label>Name
-        <input value={name} onChange={(e) => setName(e.target.value)} pattern="[\w.\-]{0,64}" required={type === 'rename'} autoFocus
-          title="Letters, digits, dot, dash and underscore" placeholder={type === 'new' ? 'Named after the folder' : ''}/></label>}
-      {type === 'new' && <>
-        <label>Folder<input value={cwd} onChange={(e) => setCwd(e.target.value)} required/></label>
-        <label>Run<select value={cmd} onChange={(e) => setCmd(e.target.value)}>
-          {!presets.some((p) => p.cmd === '') && <option value="">Shell</option>}
-          {presets.map((p) => <option key={p.id} value={p.cmd}>{p.label}</option>)}
-        </select></label>
-      </>}
-      {type !== 'close' && type && <label>Project<select value={project} onChange={(e) => setProject(e.target.value)}><option value="">No project</option>{projects.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}</select></label>}
-      {error && <div className="form-error" role="alert">{error}</div>}
-      <div className="dialog-actions">
-        <button type="button" onClick={() => onDone(null)}>Cancel</button>
-        <button type="submit" className={type === 'close' ? 'danger' : 'primary'} disabled={busy}>{type === 'rename' ? 'Rename' : type === 'close' ? 'Close session' : 'Start session'}</button>
-      </div>
-    </form>
-  </dialog>;
+  const shown = useLast(dialog);
+  const type = shown?.type;
+  const cancel = (open) => { if (!open) onDone(null); };
+  if (type === 'close') return <AlertDialog open={!!dialog} onOpenChange={cancel}>
+    <AlertDialogContent>
+      <AlertDialogHeader><AlertDialogTitle className="wrap-anywhere">Close {shown.name}?</AlertDialogTitle><AlertDialogDescription>Programs running in this session will stop.</AlertDialogDescription></AlertDialogHeader>
+      <Problem>{error}</Problem>
+      <AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><Button variant="destructive" onClick={submit} disabled={busy}>Close session</Button></AlertDialogFooter>
+    </AlertDialogContent>
+  </AlertDialog>;
+  const run = [...(presets.some((p) => p.cmd === '') ? [] : [{ value: 'shell', label: 'Shell' }]), ...presets.map((p) => ({ value: p.cmd || 'shell', label: p.label }))];
+  return <Dialog open={!!dialog} onOpenChange={cancel}>
+    <DialogContent>
+      <DialogHeader><DialogTitle>{type === 'rename' ? 'Rename session' : 'New session'}</DialogTitle></DialogHeader>
+      <form onSubmit={submit}>
+        <FieldGroup>
+          <Field><FieldLabel htmlFor="term-name">Name</FieldLabel><Input id="term-name" value={name} onChange={(e) => setName(e.target.value)} pattern="[\w.\-]{0,64}" required={type === 'rename'} autoFocus
+            title="Letters, digits, dot, dash and underscore" placeholder={type === 'new' ? 'Named after the folder' : ''}/></Field>
+          {type === 'new' && <>
+            <Field><FieldLabel htmlFor="term-folder">Folder</FieldLabel><Input id="term-folder" value={cwd} onChange={(e) => setCwd(e.target.value)} required/></Field>
+            <Field><FieldLabel htmlFor="term-run">Run</FieldLabel>
+              <Select value={cmd || 'shell'} onValueChange={(v) => setCmd(v === 'shell' ? '' : v)} items={run}>
+                <SelectTrigger id="term-run" className="w-full"><SelectValue/></SelectTrigger>
+                <SelectContent><SelectGroup>{run.map((r) => <SelectItem key={r.value} value={r.value}>{r.label}</SelectItem>)}</SelectGroup></SelectContent>
+              </Select>
+            </Field>
+          </>}
+          <Field><FieldLabel htmlFor="term-project">Project</FieldLabel><ProjectSelect id="term-project" value={project} onChange={setProject} projects={projects}/></Field>
+          <Problem>{error}</Problem>
+          <DialogFooter><Button type="button" variant="outline" onClick={() => onDone(null)}>Cancel</Button><Button type="submit" disabled={busy}>{type === 'rename' ? 'Rename' : 'Start session'}</Button></DialogFooter>
+        </FieldGroup>
+      </form>
+    </DialogContent>
+  </Dialog>;
 }

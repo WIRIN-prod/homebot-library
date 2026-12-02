@@ -2,6 +2,10 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Maximize2, X } from 'lucide-react';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import StatusDot from './status-dot';
 import KeyBar from './key-bar';
 import { tmux, W } from '../../lib/terminal/api';
 
@@ -9,7 +13,7 @@ const asks = (p) => p.prompt || p.agent?.state === 'blocked';
 const dotOf = (windows = []) => (windows.some((w) => (w.panes || []).some(asks)) ? 'asking' : windows.some((w) => w.running) ? 'running' : '');
 
 // goto: { window, pane } to show once connected, from the agent list or a notification
-export default function TerminalPane({ session, data, sessions, tabs, onSwitch, onCloseTab, goto, onWent, refresh, onGone, toast, onShowFiles, onFullWidth }) {
+export default function TerminalPane({ session, data, sessions, tabs, onSwitch, onCloseTab, goto, onWent, refresh, onGone, toast, onShowFiles, onFullWidth, nav }) {
   const host = useRef(null);
   const engine = useRef(null);
   const view = useRef(null);
@@ -59,35 +63,38 @@ export default function TerminalPane({ session, data, sessions, tabs, onSwitch, 
   const askWindow = win?.panes?.some(asks) ? win : data?.windows.find((w) => w.panes?.some(asks));
   const asking = askWindow?.panes.find(asks);
 
-  return <section className="term-pane" aria-label={`Terminal ${session}`}>
-    <header className="term-head">
-      <button className="term-back" onClick={onShowFiles}><ArrowLeft size={14}/> Files</button>
-      <div className="term-tabs" role="tablist" aria-label="Open sessions">
-        {tabs.map((name) => {
-          const s = sessions.find((x) => x.name === name), on = name === session;
-          return <span className={`term-tab ${on ? 'on' : ''}`} key={name} ref={on ? (el) => el?.scrollIntoView({ inline: 'nearest', block: 'nearest' }) : undefined}>
-            <button role="tab" aria-selected={on} onClick={() => onSwitch(name)} title={s?.windows.find((w) => w.active)?.cwd || name}><span className={`session-dot ${dotOf(s?.windows)}`}/>{name}</button>
-            {on && <button className="term-tab-close" onClick={() => onCloseTab(name)} aria-label={`Close tab ${name}`}><X size={13}/></button>}
-          </span>;
-        })}
-      </div>
-      <span className={`term-conn ${conn}`} role="status"><span>{conn === 'ok' ? 'Connected' : conn === 'wait' ? 'Connecting…' : 'Offline'}</span></span>
-      {onFullWidth && <button className="icon-button term-full" onClick={onFullWidth} aria-label="Terminal full width" title="Terminal full width"><Maximize2 size={14}/></button>}
+  return <section className="term-pane flex size-full min-h-0 min-w-0 flex-col bg-neutral-900" aria-label={`Terminal ${session}`}>
+    <header className="term-head flex h-12 shrink-0 items-center gap-2 border-b bg-background px-2">
+      {nav}
+      <Button variant="outline" size="sm" onClick={onShowFiles}><ArrowLeft data-icon="inline-start"/>Files</Button>
+      <Tabs value={session} onValueChange={(name) => onSwitch(name)} className="min-w-0 flex-1">
+        <TabsList className="term-tabs max-w-full justify-start overflow-x-auto no-scrollbar" aria-label="Open sessions">
+          {tabs.map((name) => {
+            const s = sessions.find((x) => x.name === name), on = name === session;
+            return <span className="term-tab flex shrink-0 items-center" key={name} ref={on ? (el) => el?.scrollIntoView({ inline: 'nearest', block: 'nearest' }) : undefined}>
+              <TabsTrigger value={name} title={s?.windows.find((w) => w.active)?.cwd || name}><StatusDot state={dotOf(s?.windows)}/>{name}</TabsTrigger>
+              {on && <Button variant="ghost" size="icon-xs" onClick={() => onCloseTab(name)} aria-label={`Close tab ${name}`}><X/></Button>}
+            </span>;
+          })}
+        </TabsList>
+      </Tabs>
+      <Badge variant="outline" className={`term-conn ${conn} ml-auto gap-1.5`} role="status"><StatusDot state={conn === 'ok' ? 'running' : 'asking'}/><span className="max-sm:sr-only">{conn === 'ok' ? 'Connected' : conn === 'wait' ? 'Connecting…' : 'Offline'}</span></Badge>
+      {onFullWidth && <Button variant="ghost" size="icon-sm" onClick={onFullWidth} aria-label="Terminal full width" title="Terminal full width"><Maximize2/></Button>}
     </header>
-    {data?.windows.length > 1 && <div className="window-tabs" role="tablist" aria-label="Windows">
-      {data.windows.map((w) => <button key={w.index} role="tab" aria-selected={w.index === win?.index} onClick={() => viewName && show(w.index)} title={w.cwd}>
-        <span className={`session-dot ${dotOf([w])}`}/><i>{w.index}</i>{w.name}
-      </button>)}
+    {data?.windows.length > 1 && <Tabs value={String(win?.index)} onValueChange={(index) => viewName && show(Number(index))} className="shrink-0 border-b bg-background px-2 py-1">
+      <TabsList variant="line" className="window-tabs max-w-full justify-start overflow-x-auto no-scrollbar" aria-label="Windows">
+        {data.windows.map((w) => <TabsTrigger key={w.index} value={String(w.index)} title={w.cwd}><StatusDot state={dotOf([w])}/><span className="text-muted-foreground">{w.index}</span>{w.name}</TabsTrigger>)}
+      </TabsList>
+    </Tabs>}
+    {asking && <div className="term-ask flex shrink-0 items-center gap-3 border-b bg-background px-3 py-2 text-sm" role="status">
+      <StatusDot state="asking"/>
+      <span className="min-w-0 flex-1 truncate">{askWindow !== win && <b>{askWindow.name} </b>}{asking.prompt?.question || asking.status?.last || 'Waiting for you'}</span>
+      {askWindow !== win ? <Button size="sm" onClick={() => viewName && show(`${askWindow.index}.${asking.index}`)}>Go</Button> : <small className="text-muted-foreground">answer below</small>}
     </div>}
-    {asking && <div className="term-ask" role="status">
-      <span className="session-dot asking"/>
-      <span>{askWindow !== win && <b>{askWindow.name} </b>}{asking.prompt?.question || asking.status?.last || 'Waiting for you'}</span>
-      {askWindow !== win ? <button onClick={() => viewName && show(`${askWindow.index}.${asking.index}`)}>Go</button> : <small>answer below</small>}
-    </div>}
-    <div className="term-body">
-      <div className="term-host" ref={host}/>
-      {conn === '' && <div className="term-banner">{tries > 2 ? 'Can’t reach the terminal server. Retrying…' : 'Reconnecting…'}<button onClick={() => engine.current?.reconnect()}>Retry now</button></div>}
-      {history && <div className="term-history">History · scroll down to return<button onClick={() => engine.current?.exitHistory()}>Exit</button></div>}
+    <div className="relative min-h-0 flex-1">
+      <div className="term-host absolute inset-2" ref={host}/>
+      {conn === '' && <div className="term-banner absolute top-3 left-1/2 flex w-max max-w-[calc(100%-1rem)] -translate-x-1/2 items-center gap-3 rounded-lg border bg-popover py-1.5 pr-1.5 pl-3 text-xs shadow-md">{tries > 2 ? 'Can’t reach the terminal server. Retrying…' : 'Reconnecting…'}<Button variant="secondary" size="xs" onClick={() => engine.current?.reconnect()}>Retry now</Button></div>}
+      {history && <div className="term-history absolute bottom-3 left-1/2 flex w-max max-w-[calc(100%-1rem)] -translate-x-1/2 items-center gap-3 rounded-lg border bg-popover py-1.5 pr-1.5 pl-3 text-xs shadow-md">History · scroll down to return<Button variant="secondary" size="xs" onClick={() => engine.current?.exitHistory()}>Exit</Button></div>}
     </div>
     <KeyBar engine={engine} mods={mods}/>
   </section>;
