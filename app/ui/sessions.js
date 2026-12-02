@@ -3,8 +3,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Pencil, X } from 'lucide-react';
 import { tmux } from '../../lib/terminal/api';
+import { wantsHiddenUpdates } from './agents';
 
-// The session list, polled while the page is visible. The last list stays on screen through an outage.
+// The session list, polled while the page is visible, or hidden too when it has to notify you. The last list stays on screen through an outage.
 export function useSessions() {
   const [state, setState] = useState({ sessions: [], loaded: false, error: '' });
   const refresh = useCallback(async () => {
@@ -13,7 +14,7 @@ export function useSessions() {
   }, []);
   useEffect(() => {
     refresh();
-    const timer = setInterval(() => { if (!document.hidden) refresh(); }, 3000);
+    const timer = setInterval(() => { if (!document.hidden || wantsHiddenUpdates()) refresh(); }, 3000);
     return () => clearInterval(timer);
   }, [refresh]);
   return { ...state, refresh };

@@ -2,9 +2,22 @@
 .main-pane.has-term{display:flex;padding:0;overflow:hidden}
 .term-pane{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;background:#202531}
 .term-head{height:44px;flex:none;display:flex;align-items:center;gap:9px;padding:0 14px;background:var(--paper);border-bottom:1px solid var(--line);color:var(--muted);font-size:12px}
-.term-head>svg{flex:none;color:var(--violet)}
-.term-head b{color:var(--ink);font-weight:650;white-space:nowrap}
-.term-head small{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px}
+/* session tabs, window tabs and the question strip */
+.term-tabs{display:flex;flex:1;min-width:0;gap:4px;overflow-x:auto;scrollbar-width:none}
+.term-tab{display:flex;flex:none;align-items:center;border:1px solid transparent;border-radius:8px}
+.term-tab.on{border-color:var(--line);background:var(--violet-tint)}
+.term-tab button{display:flex;align-items:center;gap:7px;height:30px;padding:0 10px;border:0;border-radius:7px;background:transparent;color:var(--muted);font-size:12px;font-weight:620;white-space:nowrap}
+.term-tab.on button{color:var(--violet-deep)}
+.term-tab button.term-tab-close{width:26px;justify-content:center;padding:0}
+.window-tabs{display:flex;flex:none;gap:4px;padding:5px 10px;overflow-x:auto;scrollbar-width:none;background:var(--paper);border-bottom:1px solid var(--line)}
+.window-tabs button{display:flex;flex:none;align-items:center;gap:6px;height:28px;padding:0 10px;border:1px solid var(--line);border-radius:8px;background:transparent;color:var(--muted);font-size:11px;white-space:nowrap}
+.window-tabs button[aria-selected="true"]{background:var(--violet-tint);color:var(--violet-deep);font-weight:650}
+.window-tabs i{font-style:normal;opacity:.6}
+.term-ask{display:flex;flex:none;align-items:center;gap:10px;padding:7px 12px;background:var(--paper);border-bottom:1px solid var(--line);color:var(--ink);font-size:12px}
+.term-ask>span:nth-child(2){flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.term-ask small{color:var(--muted);font-size:10px;white-space:nowrap}
+.term-ask button,.notice-open,.agent-allow{flex:none;border:0;border-radius:7px;padding:5px 11px;background:var(--violet);color:#fff;font-size:11px;font-weight:650}
+@media(pointer:coarse){.term-tab button,.window-tabs button{height:38px}.term-tab button.term-tab-close{width:34px}.term-head{height:48px}.term-ask button{padding:9px 16px}}
 .term-conn{margin-left:auto;display:flex;align-items:center;gap:6px;font-size:11px;white-space:nowrap}
 .term-conn:before{content:"";width:7px;height:7px;border-radius:50%;background:var(--amber)}
 .term-conn.ok:before{background:var(--mint)}
@@ -61,6 +74,28 @@
 .dialog-actions .danger{border-color:#c2554b;background:#c2554b;color:#fff}
 .topline-actions{display:flex;align-items:center;gap:8px;flex:none}
 
+/* agents in the sidebar, and notices about them */
+.section-tools{display:flex;align-items:center;gap:5px}
+.count-pill.waiting{background:var(--amber);color:#2c2410}
+.agent-row{display:flex;width:100%;align-items:center;gap:10px;padding:7px 9px;border:0;border-radius:8px;background:transparent;text-align:left}
+.agent-row:hover{background:var(--canvas)}
+.agent-row.agent-current{background:var(--violet-tint)}
+.session-copy em{font-style:normal}
+.session-copy em.blocked{color:#b97a1f;font-weight:700}
+.session-dot.finished{background:var(--violet)}
+.agent-allow{margin:6px 9px 0;background:var(--violet-tint);color:var(--violet)}
+.mobile-menu{position:relative}
+.mobile-menu.needs-you:after{content:"";position:absolute;top:4px;right:4px;width:9px;height:9px;border-radius:50%;background:var(--amber)}
+.notices{position:fixed;z-index:55;right:16px;bottom:16px;display:grid;gap:8px;width:min(360px,calc(100vw - 32px))}
+.notice{display:flex;align-items:center;gap:10px;padding:10px 8px 10px 13px;border:1px solid var(--line);border-radius:12px;background:var(--paper);box-shadow:var(--shadow)}
+.notice.blocked{border-color:var(--amber)}
+.notice-copy{display:grid;flex:1;min-width:0;gap:3px}
+.notice-copy b,.notice-copy small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.notice-copy b{font-size:12px;color:var(--ink)}
+.notice-copy small{font-size:10px;color:var(--muted)}
+.notice .session-tool{opacity:1}
+@media(max-width:640px){.notices{top:116px;bottom:auto}.app-body:has(.sidebar.mobile-open)~.notices{display:none}}
+
 /* open terminal here, and a file beside a terminal */
 .files-only{display:contents}
 .here-button{display:flex;align-items:center;gap:6px;padding:5px 9px;border:1px solid var(--line);border-radius:7px;background:var(--paper);color:var(--ink-soft);font-size:10px;white-space:nowrap}
@@ -75,4 +110,4 @@
 .term-back{display:none;align-items:center;gap:5px;flex:none;height:32px;padding:0 10px 0 7px;border:1px solid var(--line);border-radius:8px;background:var(--paper);color:var(--ink-soft);font-size:11px}
 .term-full{width:30px;height:30px}
 @media(max-width:999px){.split-files,.split-divider,.term-full{display:none}.term-back{display:flex}}
-@media(max-width:640px){.here-button span{display:none}.term-head{padding:0 8px;gap:7px}.term-head small{display:none}}
+@media(max-width:640px){.here-button span{display:none}.term-head{padding:0 8px;gap:7px}.term-conn span{display:none}.term-back{width:34px;padding:0;justify-content:center;font-size:0}}

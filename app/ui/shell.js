@@ -11,6 +11,8 @@ import Files, { FILE_ICON, parentOf } from './files';
 import TerminalPane from './terminal-pane';
 import { SessionDialog, SessionList, useSessions } from './sessions';
 import { hostPath } from '../../lib/terminal/api';
+import { AgentSection, Notices, useAgents } from './agents';
+import { addTab, closeTab } from '../../lib/terminal/tabs';
 
 function LoginStatus() { return <span className="safe-status"><span className="status-pip"/> PRIVATE SESSION</span>; }
 
@@ -42,6 +44,8 @@ export default function Shell({ hostRoot }) {
   const [toast, setToast] = useState('');
   const [dialog, setDialog] = useState(null);
   const [split, setSplit] = useState(50);
+  const [tabs, setTabs] = useState(null);
+  const [goto, setGoto] = useState(null);
   const mainRef = useRef(null);
   const seen = useRef(new Set());
   const { sessions, loaded, error, refresh } = useSessions();
@@ -54,7 +58,9 @@ export default function Shell({ hostRoot }) {
     history[replace ? 'replaceState' : 'pushState']({}, '', toUrl(next));
     setRoute(next); setMobileNav(false);
   }, []);
-  const openSession = useCallback((name) => navigate({ term: name }), [navigate]);
+  // already on it: no extra Back step
+  const openSession = useCallback((name) => (readRoute().term === name ? setMobileNav(false) : navigate({ term: name })), [navigate]);
+  const openAgent = useCallback((a) => { setGoto({ session: a.session, window: a.window, pane: a.pane }); openSession(a.session); }, [openSession]);
   const openSearch = () => { setSearchOpen(true); setTimeout(()=>searchRef.current?.focus(),20); };
   const goHome = () => navigate({ path: '', term: '' });
   const resize = (percent) => { const next = clampSplit(percent); setSplit(next); try { localStorage.setItem('homebot-split', next); } catch {} };
@@ -62,6 +68,7 @@ export default function Shell({ hostRoot }) {
   useEffect(() => {
     try { setTheme(localStorage.getItem('homebot-theme') || 'light'); setRecent(JSON.parse(localStorage.getItem('homebot-recent')||'[]')); } catch {}
     setSplit(clampSplit(Number(localStorage.getItem('homebot-split')) || 50));
+    try { setTabs(JSON.parse(localStorage.getItem('homebot-tabs') || '[]')); } catch { setTabs([]); }
     setRoute(readRoute());
     const onPop = () => setRoute(readRoute());
     const onKey = (event) => {
@@ -115,6 +122,29 @@ export default function Shell({ hostRoot }) {
     sessions.forEach((s) => seen.current.add(s.name));
   }, [sessions, loaded, error, term, gone]);
 
+  useEffect(() => { if (term && tabs) setTabs((old) => addTab(old, term)); }, [term, tabs === null]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (tabs) try { localStorage.setItem('homebot-tabs', JSON.stringify(tabs)); } catch {} }, [tabs]);
+  // tabs of sessions that no longer exist
+  useEffect(() => {
+    if (!loaded || error || !tabs) return;
+    const live = tabs.filter((name) => name === term || sessions.some((s) => s.name === name));
+    if (live.length !== tabs.length) setTabs(live);
+  }, [sessions]); // eslint-disable-line react-hooks/exhaustive-deps
+  const shutTab = (name) => { const r = closeTab(tabs, name, term); setTabs(r.tabs); if (name === term) navigate({ term: r.next }); };
+  // Alt+1..9 jumps to a tab, Alt+[ and Alt+] step through them, from inside the terminal too (as in tmuxlab)
+  useEffect(() => {
+    if (!term || !tabs) return;
+    const onKey = (e) => {
+      if (!e.altKey || e.ctrlKey || e.metaKey) return;
+      const i = tabs.indexOf(term), n = tabs.length;
+      const to = /^Digit[1-9]$/.test(e.code) ? tabs[Number(e.code.slice(5)) - 1] : e.code === 'BracketRight' ? tabs[(i + 1) % n] : e.code === 'BracketLeft' ? tabs[(i - 1 + n) % n] : null;
+      if (to) { e.preventDefault(); e.stopPropagation(); openSession(to); }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [term, tabs, openSession]);
+  const { notices, dismiss, ...agentList } = useAgents({ sessions, loaded, term, onOpen: openAgent });
+
   if (!route) return <div className="reader-shell"/>;
   const { file } = route;
   const path = route.path || '';
@@ -133,7 +163,7 @@ export default function Shell({ hostRoot }) {
 
   return <div className="reader-shell" data-theme={theme}>
     <header className="topbar">
-      <button className="mobile-menu icon-button" aria-label="Toggle navigation" onClick={()=>setMobileNav(!mobileNav)}><Menu size={19}/></button>
+      <button className={`mobile-menu icon-button ${agentList.waiting?'needs-you':''}`} aria-label={agentList.waiting?'Toggle navigation: an agent needs you':'Toggle navigation'} onClick={()=>setMobileNav(!mobileNav)}><Menu size={19}/></button>
       <button className="brand-lockup" onClick={goHome}><span className="brand-mark"><GalleryVerticalEnd size={18}/></span><span className="brand-title">homebot<span>library</span></span></button>
       <div className="topbar-divider"/>
       <div className="global-search-wrap">
@@ -154,6 +184,7 @@ export default function Shell({ hostRoot }) {
         <button className={`nav-link ${!term&&!path&&!file?'nav-active':''}`} onClick={goHome}><Home size={17}/><span>All files</span></button>
         <button className={`nav-link ${term?'nav-active':''}`} onClick={()=>latestSession?openSession(latestSession.name):setDialog({type:'new'})}><SquareTerminal size={17}/><span>Terminal</span></button>
         <button className="nav-link" onClick={openSearch}><Search size={17}/><span>Search</span><kbd>/</kbd></button>
+        <AgentSection {...agentList} active={term} onOpen={openAgent}/>
         <div className="side-section"><div className="section-label"><span>SESSIONS</span><button className="section-add" onClick={()=>setDialog({type:'new'})} aria-label="New session" title="New session"><Plus size={14}/></button></div>
           <SessionList sessions={sessions} loaded={loaded} error={error} active={term} onOpen={openSession} onRename={(name)=>setDialog({type:'rename',name})} onClose={(name)=>setDialog({type:'close',name})}/>
         </div>
@@ -175,7 +206,9 @@ export default function Shell({ hostRoot }) {
           onKeyDown={(e)=>{if(e.key==='ArrowLeft')resize(split-2);if(e.key==='ArrowRight')resize(split+2)}}
           onPointerDown={(e)=>e.currentTarget.setPointerCapture(e.pointerId)}
           onPointerMove={(e)=>{if(!e.currentTarget.hasPointerCapture(e.pointerId))return;const box=mainRef.current.getBoundingClientRect();resize((e.clientX-box.left)/box.width*100)}}/>}
-        {term&&<TerminalPane key={term} session={term} data={sessions.find((s)=>s.name===term)||null} refresh={refresh} onGone={()=>gone(term)} toast={showToast}
+        {term&&<TerminalPane key={term} session={term} data={sessions.find((s)=>s.name===term)||null} refresh={refresh}
+          sessions={sessions} tabs={addTab(tabs||[],term)} onSwitch={openSession} onCloseTab={shutTab}
+          goto={goto?.session===term?goto:null} onWent={()=>setGoto(null)} onGone={()=>gone(term)} toast={showToast}
           onShowFiles={()=>navigate({term:'',...(showFiles?{}:{path:currentFolder})})}
           onFullWidth={showFiles?()=>navigate({path:null,file:''}):null}/>}
       </main>
@@ -183,9 +216,12 @@ export default function Shell({ hostRoot }) {
     <SessionDialog dialog={dialog} hostRoot={hostRoot} onDone={(result)=>{
       setDialog(null); if(!result)return; refresh();
       if(result.type==='new')openSession(result.name);
+      if(result.type==='rename')setTabs((old)=>old.map((t)=>t===result.from?result.name:t));
+      if(result.type==='close')setTabs((old)=>old.filter((t)=>t!==result.from));
       if(result.type==='rename'&&term===result.from)navigate({term:result.name},{replace:true});
       if(result.type==='close'&&term===result.from)navigate({term:''},{replace:true});
     }}/>
+    <Notices notices={notices} onOpen={openAgent} onDismiss={dismiss}/>
     {toast&&<div className="toast"><span><Check size={14}/></span>{toast}</div>}
   </div>;
 }

@@ -20,6 +20,9 @@ Homebot also runs terminals on the server, through a [tmuxlab](https://github.co
 - A **Sessions** list in the sidebar: start, rename and close tmux sessions. They keep running when the page is closed.
 - **Open terminal here** on any folder, and a file beside a terminal on screens 1000px and wider. Drag the divider or focus it and use the arrow keys.
 - Drag to select and copy, right-click to paste, wheel or swipe to scroll history. Inside a terminal, Ctrl+K belongs to the shell; Ctrl+Shift+K searches.
+- An **Agents** list with who is working, done or needs you. A question shows above the terminal, with **Go** when it is in another window.
+- Notices when an agent needs you or finishes; the bell turns them off, and the browser can show them while you are in another tab. Nothing arrives once the page is closed.
+- **Tabs** for the sessions you have open (Alt+1–9, Alt+[ and Alt+]), and for the windows of a session.
 - On phones, a key bar under the terminal adds Esc, Tab, Ctrl, Alt, arrows, Paste and more. Ctrl and Alt apply to the next key you type.
 
 **One passphrase opens everything.** Whoever signs in can run commands as the user who runs tmuxlab, not just read the library.

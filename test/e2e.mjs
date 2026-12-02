@@ -242,6 +242,124 @@ try {
     assert.ok(low.y + low.height <= 340, `key bar bottom at ${low.y + low.height}`);
     await phone.close();
   });
+  const enter = (name) => api(`/tmux/api/windows/${name}/0/keys`, 'POST', { keys: ['Enter'] });
+  const agents = () => side().locator('.agent-row');
+  await check('agent list, question indicator with Go, and notifications', async () => {
+    for (const n of ['bot', 'e2e', 'other']) await api(`/tmux/api/sessions/${n}`, 'DELETE');
+    await api('/tmux/api/sessions', 'POST', { name: 'e2e', cwd: DOCS });
+    await api('/tmux/api/sessions', 'POST', { name: 'bot', cwd: DOCS, cmd: './claude' });
+    await context.grantPermissions(['clipboard-read', 'clipboard-write', 'notifications'], { origin: BASE });
+    await page.goto(`${BASE}/?term=e2e`);
+    await agents().filter({ hasText: 'bot' }).filter({ hasText: 'working' }).waitFor({ timeout: 10000 });
+    await enter('bot'); // now it asks
+    await agents().filter({ hasText: 'needs you' }).filter({ hasText: 'Do you want to proceed?' }).waitFor({ timeout: 12000 });
+    const notice = page.locator('.notice', { hasText: 'bot' });
+    await notice.filter({ hasText: 'needs you' }).waitFor({ timeout: 5000 });
+    assert.match(await page.title(), /^\(1\) /);
+    await notice.getByRole('button', { name: 'Open' }).click();
+    await page.waitForURL(/term=bot/);
+    await shows(/Do you want to proceed/);
+    await page.locator('.term-ask', { hasText: 'Do you want to proceed?' }).waitFor();
+    assert.equal(await page.locator('.term-ask button').count(), 0); // already looking at it
+    assert.equal(await page.locator('.notice').count(), 0);
+    await enter('bot'); // answered
+    await page.locator('.term-ask').waitFor({ state: 'detached', timeout: 10000 });
+    await agents().filter({ hasText: 'working' }).waitFor({ timeout: 10000 });
+    await page.waitForTimeout(4000);
+    await row('e2e').locator('.session-open').click();
+    await page.waitForURL(/term=e2e/);
+    await page.waitForTimeout(1000);
+    // not looking at the window: the system is told too
+    await page.evaluate(() => {
+      window.__sent = []; document.hasFocus = () => false;
+      window.Notification = class { static permission = 'granted'; static requestPermission() {} constructor(title) { window.__sent.push(title); } close() {} };
+    });
+    await enter('bot'); // finishes while you are elsewhere
+    await notice.filter({ hasText: 'finished' }).waitFor({ timeout: 15000 });
+    await page.waitForFunction(() => window.__sent.includes('claude bot finished'), null, { timeout: 5000 });
+    await notice.getByRole('button', { name: 'Dismiss' }).click();
+    await agents().filter({ hasText: 'bot' }).click();
+    await page.waitForURL(/term=bot/);
+    await shows(/All done/);
+  });
+  await check('notifications can be turned off', async () => {
+    await api('/tmux/api/sessions/bot', 'DELETE');
+    await page.goto(`${BASE}/?term=e2e`);
+    const bell = page.getByRole('button', { name: 'Agent notifications' });
+    await bell.click();
+    assert.equal(await bell.getAttribute('aria-pressed'), 'false');
+    await api('/tmux/api/sessions', 'POST', { name: 'bot', cwd: DOCS, cmd: './claude' });
+    await agents().filter({ hasText: 'working' }).waitFor({ timeout: 10000 });
+    await enter('bot');
+    await agents().filter({ hasText: 'needs you' }).waitFor({ timeout: 12000 });
+    await page.waitForTimeout(1500);
+    assert.equal(await page.locator('.notice').count(), 0);
+    await bell.click();
+    assert.equal(await bell.getAttribute('aria-pressed'), 'true');
+  });
+  const tabs = () => page.locator('.term-tabs [role="tab"]');
+  const names = () => tabs().allInnerTexts().then((l) => l.map((t) => t.trim()));
+  await check('session tabs: open, switch, close without ending the session, Alt shortcuts', async () => {
+    await page.evaluate(() => localStorage.removeItem('homebot-tabs'));
+    await page.goto(`${BASE}/?term=e2e`);
+    await row('bot').locator('.session-open').click();
+    await page.waitForURL(/term=bot/);
+    assert.deepEqual(await names(), ['e2e', 'bot']);
+    // bot is still asking: its tab says so while you are elsewhere
+    await tabs().filter({ hasText: 'e2e' }).click();
+    await page.waitForURL(/term=e2e/);
+    const steps = await page.evaluate(() => history.length);
+    await tabs().filter({ hasText: 'e2e' }).click();
+    assert.equal(await page.evaluate(() => history.length), steps); // no dead Back step
+    assert.equal(await tabs().filter({ hasText: 'e2e' }).getAttribute('aria-selected'), 'true');
+    assert.equal(await page.locator('.term-tab .session-dot.asking').count(), 1);
+    await page.locator('.xterm').click();
+    await page.keyboard.press('Alt+2');
+    await page.waitForURL(/term=bot/);
+    await page.keyboard.press('Alt+BracketLeft');
+    await page.waitForURL(/term=e2e/);
+    await page.reload();
+    await tabs().first().waitFor();
+    assert.deepEqual(await names(), ['e2e', 'bot']); // remembered
+    await page.getByRole('button', { name: 'Close tab e2e' }).click();
+    await page.waitForURL(/term=bot/);
+    assert.deepEqual(await names(), ['bot']);
+    await row('e2e').waitFor(); // still running
+  });
+  await check('windows of a session get their own tabs, and Go leads to the one that asks', async () => {
+    await api('/tmux/api/sessions/bot', 'DELETE');
+    await api('/tmux/api/sessions', 'POST', { name: 'bot', cwd: DOCS, cmd: './claude' });
+    assert.equal(await api('/tmux/api/sessions/bot/windows', 'POST', { cwd: DOCS }), 200);
+    await page.goto(`${BASE}/?term=bot`);
+    const windows = page.locator('.window-tabs [role="tab"]');
+    await windows.nth(1).waitFor({ timeout: 8000 });
+    await windows.nth(1).click();
+    await page.waitForFunction(() => document.querySelectorAll('.window-tabs [role="tab"]')[1]?.getAttribute('aria-selected') === 'true');
+    await enter('bot'); // window 0 asks while window 1 is shown
+    const ask = page.locator('.term-ask', { hasText: 'Do you want to proceed?' });
+    await ask.waitFor({ timeout: 12000 });
+    await ask.getByRole('button', { name: 'Go' }).click();
+    await shows(/Do you want to proceed/);
+    await ask.getByRole('button').waitFor({ state: 'detached' });
+    await api('/tmux/api/sessions/bot', 'DELETE');
+  });
+  await check('phone: a waiting agent shows on the menu button, tabs fit', async () => {
+    await api('/tmux/api/sessions', 'POST', { name: 'bot', cwd: DOCS, cmd: './claude' });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(`${BASE}/?term=e2e`);
+    await page.waitForTimeout(3000);
+    await enter('bot');
+    await page.locator('.mobile-menu.needs-you').waitFor({ timeout: 15000 });
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth) <= 390);
+    await page.screenshot({ path: `${process.env.STAGE_DIR || '/tmp/homebot-stage'}/phone-agents.png` });
+    await page.locator('.mobile-menu').click();
+    await page.waitForTimeout(500);
+    await page.screenshot({ path: `${process.env.STAGE_DIR || '/tmp/homebot-stage'}/phone-agent-list.png` });
+    await page.setViewportSize({ width: 1400, height: 860 });
+    await page.locator('.xterm').waitFor();
+    await page.screenshot({ path: `${process.env.STAGE_DIR || '/tmp/homebot-stage'}/agents-desktop.png` });
+    await api('/tmux/api/sessions/bot', 'DELETE');
+  });
   await check('locking the library sends an open terminal to sign-in', async () => {
     await api('/tmux/api/sessions', 'POST', { name: 'e2e', cwd: DOCS });
     await page.goto(`${BASE}/?term=e2e`);

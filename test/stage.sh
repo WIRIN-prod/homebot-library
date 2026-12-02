@@ -20,6 +20,15 @@ case "${1:-}" in
     mkdir -p "$STAGE/conf" "$STAGE/docs/a b/it's ü"
     printf '# Staging note\n\nA file to read beside the terminal.\n' > "$STAGE/docs/a b/it's ü/note.md"
     printf '# Welcome\n' > "$STAGE/docs/README.md"
+    # a stand-in agent: works, asks, finishes, each time Enter is pressed (the server knows it by its name)
+    cat > "$STAGE/docs/claude" <<'AGENT'
+#!/bin/bash
+clear; echo '● Reading the project'; echo '… (esc to interrupt)'; read -r _
+clear; printf 'Bash command\n  rm -rf build\nDo you want to proceed?\n\342\235\257 1. Yes\n  2. No\n'; read -r _
+clear; echo '● Building'; echo '… (esc to interrupt)'; read -r _
+clear; echo '● All done'; read -r _
+AGENT
+    chmod a+rx "$STAGE/docs/claude"
     chmod -R a+rX "$STAGE/docs"
     [ -f "$STAGE/engine.pid" ] || engine_start
     compose up -d --build --wait ;;
