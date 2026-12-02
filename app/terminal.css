@@ -1,0 +1,20 @@
+/* Terminal and sessions, in Homebot's tokens (globals.css). The screen itself matches the code blocks. */
+.main-pane.has-term{display:flex;padding:0;overflow:hidden}
+.term-pane{flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;background:#202531}
+.term-head{height:44px;flex:none;display:flex;align-items:center;gap:9px;padding:0 14px;background:var(--paper);border-bottom:1px solid var(--line);color:var(--muted);font-size:12px}
+.term-head>svg{flex:none;color:var(--violet)}
+.term-head b{color:var(--ink);font-weight:650;white-space:nowrap}
+.term-head small{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px}
+.term-conn{margin-left:auto;display:flex;align-items:center;gap:6px;font-size:11px;white-space:nowrap}
+.term-conn:before{content:"";width:7px;height:7px;border-radius:50%;background:var(--amber)}
+.term-conn.ok:before{background:var(--mint)}
+.term-body{position:relative;flex:1;min-height:0}
+.term-host{position:absolute;inset:10px 6px 6px 12px}
+.term-root,.term-xt{width:100%;height:100%}
+.term-root{touch-action:none}
+.term-banner,.term-history{position:absolute;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:10px;padding:7px 8px 7px 13px;border:1px solid var(--line);border-radius:10px;background:var(--paper);box-shadow:var(--shadow);font-size:11px;white-space:nowrap;z-index:5}
+.term-banner{top:12px}.term-history{bottom:12px}
+.term-banner button,.term-history button{border:0;border-radius:7px;padding:5px 9px;background:var(--violet-tint);color:var(--violet);font-size:11px;font-weight:650}
+.term-menu{position:fixed;z-index:60;display:grid;min-width:150px;padding:6px;border:1px solid var(--line);border-radius:11px;background:var(--paper);box-shadow:var(--shadow)}
+.term-menu button{height:40px;padding:0 12px;border:0;border-radius:8px;background:transparent;color:var(--ink);text-align:left}
+.term-menu button:hover,.term-menu button:focus-visible{background:var(--canvas)}

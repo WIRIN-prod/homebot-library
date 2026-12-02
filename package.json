@@ -6,7 +6,13 @@
     "type": "git",
     "url": "https://github.com/WIRIN-prod/homebot-library.git"
   },
-  "keywords": ["nextjs", "file-browser", "markdown", "self-hosted", "docker"],
+  "keywords": [
+    "nextjs",
+    "file-browser",
+    "markdown",
+    "self-hosted",
+    "docker"
+  ],
   "private": true,
   "scripts": {
     "dev": "next dev",
@@ -18,6 +24,9 @@
     "node": ">=20.9"
   },
   "dependencies": {
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/addon-web-links": "^0.12.0",
+    "@xterm/xterm": "^6.0.0",
     "highlight.js": "11.12.0",
     "lucide-react": "1.61.0",
     "mermaid": "12.2.0",
@@ -27,5 +36,8 @@
     "react-markdown": "10.1.0",
     "rehype-highlight": "7.0.2",
     "remark-gfm": "4.0.1"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.65.2"
   }
 }

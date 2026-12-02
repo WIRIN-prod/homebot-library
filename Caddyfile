@@ -13,6 +13,9 @@
 			route {
 				forward_auth 127.0.0.1:{$READER_PORT:13000} {
 					uri /api/tmux-auth
+					# this is a plain question, even about a WebSocket: Next.js drops requests that ask to upgrade
+					header_up -Connection
+					header_up -Upgrade
 				}
 				request_header Authorization "Bearer {$TMUXLAB_KEY}"
 				reverse_proxy {$TMUXLAB_UPSTREAM:127.0.0.1:7681}

@@ -1,0 +1,52 @@
+'use client';
+
+import { useEffect, useRef, useState } from 'react';
+import { SquareTerminal } from 'lucide-react';
+
+export default function TerminalPane({ session, window: startWindow, data, refresh, onGone, toast }) {
+  const host = useRef(null);
+  const engine = useRef(null);
+  const view = useRef(null);
+  const latest = useRef({});
+  const [conn, setConn] = useState('wait');
+  const [history, setHistory] = useState(false);
+
+  // the window this pane shows: the one its tmux view is on, else the session's active one
+  const index = view.current && data ? data.views[view.current] : undefined;
+  const win = data?.windows.find((w) => w.index === index) || data?.windows.find((w) => w.active) || data?.windows[0] || null;
+  latest.current = { win, refresh, onGone, toast };
+
+  useEffect(() => {
+    let disposed = false;
+    setConn('wait'); setHistory(false); view.current = null;
+    import('../../lib/terminal/engine').then(({ createTerminal }) => {
+      if (disposed) return;
+      engine.current = createTerminal(host.current, {
+        session, window: startWindow,
+        fontSize: Number(localStorage.getItem('homebot-term-font')) || 13,
+        getWindow: () => latest.current.win,
+        onState: setConn,
+        onView: (name) => { view.current = name; },
+        onScrollback: setHistory,
+        onGone: () => latest.current.onGone(),
+        refresh: () => latest.current.refresh(),
+        toast: (message) => latest.current.toast(message),
+      });
+    });
+    return () => { disposed = true; engine.current?.dispose(); engine.current = null; };
+  }, [session, startWindow]);
+
+  useEffect(() => { if (win && !win.inMode) setHistory(false); }, [data]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  return <section className="term-pane" aria-label={`Terminal ${session}`}>
+    <header className="term-head">
+      <SquareTerminal size={15}/><b>{session}</b><small>{win ? (win.running ? win.cmd : win.cwd) : ''}</small>
+      <span className={`term-conn ${conn}`} role="status">{conn === 'ok' ? 'Connected' : conn === 'wait' ? 'Connecting…' : 'Offline'}</span>
+    </header>
+    <div className="term-body">
+      <div className="term-host" ref={host}/>
+      {conn === '' && <div className="term-banner">Reconnecting…<button onClick={() => engine.current?.reconnect()}>Retry now</button></div>}
+      {history && <div className="term-history">History · scroll down to return<button onClick={() => engine.current?.exitHistory()}>Exit</button></div>}
+    </div>
+  </section>;
+}

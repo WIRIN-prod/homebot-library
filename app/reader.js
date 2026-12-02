@@ -13,6 +13,8 @@ import {
   LogOut, Menu, Moon, PanelLeftClose, PanelLeftOpen, Search, ShieldCheck,
   Sparkles, Sun, X,
 } from 'lucide-react';
+import TerminalPane from './ui/terminal-pane';
+import { useSessions } from './ui/sessions';
 
 const FILE_ICON = { markdown: FileText, code: FileCode2, image: FileImage, file: File };
 const langByExt = {
@@ -150,6 +152,8 @@ export default function Reader() {
   const [recent, setRecent] = useState([]);
   const [toast, setToast] = useState('');
   const [filter, setFilter] = useState('');
+  const [term, setTerm] = useState('');
+  const { sessions, refresh } = useSessions();
 
   const loadFolder = useCallback(async (nextPath = '', push = true, nextHidden = hidden) => {
     setLoading(true); setError(''); setFile(null); setPath(nextPath); setFilter(''); setMobileNav(false);
@@ -195,6 +199,7 @@ export default function Reader() {
   useEffect(() => {
     try { setTheme(localStorage.getItem('homebot-theme') || 'light'); setRecent(JSON.parse(localStorage.getItem('homebot-recent')||'[]')); } catch {}
     const params = new URLSearchParams(location.search);
+    setTerm(params.get('term') || '');
     if (params.has('file')) openFile(params.get('file'), false);
     else loadFolder(params.get('path') || '', false);
     const onPop = () => {
@@ -279,7 +284,8 @@ export default function Reader() {
         <div className="sidebar-bottom"><div className="storage-card"><div className="storage-icon"><ShieldCheck size={17}/></div><div><b>Your space is private</b><small>Files stay on this server</small></div><span className="storage-status"/></div><div className="sidebar-version">HOME BOT <span>•</span> PERSONAL LIBRARY</div></div>
       </aside>
 
-      <main className="main-pane">
+      <main className={`main-pane ${term?'has-term':''}`}>
+        {term?<TerminalPane session={term} data={sessions.find((s)=>s.name===term)||null} refresh={refresh} onGone={()=>{showToast(`Session ${term} ended`);setTerm('');history.replaceState({},'','/')}} toast={showToast}/>:<>
         <div className="page-topline">
           <div className="breadcrumbs">
             <button onClick={()=>loadFolder('')} className={!path&&!file?'crumb-current':''}>Library</button>
@@ -311,6 +317,7 @@ export default function Reader() {
           </div>
           <footer className="page-footer"><span>{file.path}</span><span>READ-ONLY BY DESIGN</span></footer>
         </section>}
+        </>}
       </main>
     </div>
     {toast&&<div className="toast"><span><Check size={14}/></span>{toast}</div>}

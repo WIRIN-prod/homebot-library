@@ -8,5 +8,5 @@ export const dynamic = 'force-dynamic';
 export default async function Home() {
   const jar = await cookies();
   const signedIn = isValidSession(jar.get(COOKIE_NAME)?.value);
-  return signedIn ? <Reader /> : <Login />;
+  return signedIn ? <Reader hostRoot={process.env.HOST_DOCS_ROOT || '/home/w1'} /> : <Login />;
 }
