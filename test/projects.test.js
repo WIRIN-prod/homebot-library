@@ -36,3 +36,7 @@ test('open chat sessions become agents for notices', () => {
   assert.deepEqual(agentsOf([{ id: 's_1', provider: 'codex', name: 'planner', state: 'needs', line: 'rm?' }]),
     [{ key: 's_1', session: 's_1', agent: 'Codex', label: 'planner', state: 'blocked', line: 'rm?', since: 'blocked', chat: true }]);
 });
+
+test('side chats are not listed as agents', () => {
+  assert.deepEqual(agentsOf([{ id: 'a', provider: 'claude', name: 'A', state: 'idle' }, { id: 'b', provider: 'claude', name: 'B', state: 'needs', side: 'a' }]).map((x) => x.key), ['a']);
+});

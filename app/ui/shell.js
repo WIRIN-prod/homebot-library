@@ -175,7 +175,7 @@ export default function Shell({ hostRoot }) {
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
   }, [term, tabs, openSession]);
-  const { notices, dismiss, ...agentList } = useAgents({ sessions, chats: workspace.sessions.filter((s) => !s.side), loaded: loaded || workspace.loaded, term: term || sid, onOpen: openAgent });
+  const { notices, dismiss, ...agentList } = useAgents({ sessions, chats: workspace.sessions, loaded: loaded || workspace.loaded, term: term || sid, onOpen: openAgent });
 
   if (!route) return <div className="h-dvh bg-background"/>;
   const { file } = route;

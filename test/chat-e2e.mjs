@@ -30,7 +30,7 @@ const pick = (page, name) => page.getByRole('menuitem', { name }).click();
 const act = async (page, name, what) => { await side(page).getByRole('button', { name: `Actions for ${name}` }).click(); await pick(page, what); };
 const project = (page, name) => side(page).locator('.project', { has: page.locator('.project-name', { hasText: new RegExp(`^${name}`) }) });
 const said = (page, text) => pane(page).locator('.msg-agent', { hasText: text }).last().waitFor({ timeout: 8000 });
-const send = async (page, text) => { await pane(page).getByRole('textbox', { name: 'Message' }).fill(text); await pane(page).getByLabel('Send').click(); };
+const send = async (page, text) => { await pane(page).getByRole('textbox', { name: 'Message' }).fill(text); await pane(page).getByLabel('Send', { exact: true }).click(); };
 
 try {
   const page = await open({ viewport: { width: 1400, height: 860 } });
@@ -89,9 +89,9 @@ try {
   await check('Enter sends, Stop stops', async () => {
     await pane(page).getByRole('textbox', { name: 'Message' }).fill('wait here');
     await page.keyboard.press('Enter');
-    await pane(page).getByLabel('Stop').click();
+    await pane(page).getByLabel('Stop', { exact: true }).click();
     await pane(page).locator('.msg-note', { hasText: 'Stopped' }).waitFor({ timeout: 8000 });
-    await pane(page).getByLabel('Send').waitFor();
+    await pane(page).getByLabel('Send', { exact: true }).waitFor();
   });
   await check('agent text cannot run script or load things; its files open beside the chat', async () => {
     await send(page, 'edit the note');
@@ -184,11 +184,11 @@ try {
   });
   await check('a message typed while it works is queued; Stop hands it back', async () => {
     await send(page, 'wait please');
-    await pane(page).getByLabel('Stop').waitFor();
+    await pane(page).getByLabel('Stop', { exact: true }).waitFor();
     await box().fill('queued words');
     await pane(page).getByLabel('Queue message').click();
     await pane(page).locator('.queued', { hasText: 'queued words' }).waitFor({ timeout: 8000 });
-    await pane(page).getByLabel('Stop').click();
+    await pane(page).getByLabel('Stop', { exact: true }).click();
     await page.waitForFunction(() => document.querySelector('.chat-pane textarea')?.value === 'queued words', null, { timeout: 8000 });
     await pane(page).locator('.queued').waitFor({ state: 'detached' });
     await box().fill('');
@@ -234,7 +234,7 @@ try {
     await menu('Side chat');
     const sheet = page.locator('.side-chat');
     await sheet.getByRole('textbox', { name: 'Message' }).fill('quick aside');
-    await sheet.getByLabel('Send').click();
+    await sheet.getByLabel('Send', { exact: true }).click();
     await sheet.locator('.msg-agent', { hasText: 'You said: quick aside' }).waitFor({ timeout: 8000 });
     await page.screenshot({ path: `${SHOTS}/controls-side.png` });
     assert.equal(await side(page).locator('.chat-row', { hasText: 'side chat' }).count(), 0);
@@ -261,7 +261,7 @@ try {
     await pane(phone).getByRole('button', { name: 'Deny' }).waitFor({ timeout: 8000 });
     await phone.screenshot({ path: `${SHOTS}/chat-phone.png` });
     assert.ok(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-    const box = await pane(phone).getByLabel('Stop').boundingBox();
+    const box = await pane(phone).getByLabel('Stop', { exact: true }).boundingBox();
     assert.ok(box.y + box.height <= 780 && box.x + box.width <= 390, 'composer is on screen');
     await pane(phone).getByRole('button', { name: 'Deny' }).click();
     await said(phone, 'did not run it');
