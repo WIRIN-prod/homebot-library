@@ -1,12 +1,22 @@
 import { NextResponse } from 'next/server';
 import { COOKIE_NAME, createSession, validPassword } from '../../../../lib/auth';
+import { createLimiter } from '../../../../lib/ratelimit';
 
 export const runtime = 'nodejs';
+const limiter = createLimiter();
 
 export async function POST(request) {
   try {
     const { password } = await request.json();
-    if (!validPassword(password)) return NextResponse.json({ error: 'That passphrase did not match.' }, { status: 401 });
+    // Caddy replaces any client-sent X-Forwarded-For, so the first entry is the real peer
+    const who = request.headers.get('x-forwarded-for')?.split(',')[0].trim() || 'local';
+    if (!limiter.allowed(who)) return NextResponse.json({ error: 'Too many attempts. Wait 15 minutes and try again.' }, { status: 429 });
+    if (!validPassword(password)) {
+      limiter.fail(who);
+      await new Promise((done) => setTimeout(done, 500));
+      return NextResponse.json({ error: 'That passphrase did not match.' }, { status: 401 });
+    }
+    limiter.succeed(who);
     const session = createSession();
     const response = NextResponse.json({ ok: true });
     response.cookies.set(COOKIE_NAME, session.value, {
