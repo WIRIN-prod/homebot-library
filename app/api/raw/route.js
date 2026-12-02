@@ -4,7 +4,7 @@ import { Readable } from 'node:stream';
 import path from 'node:path';
 import { NextResponse } from 'next/server';
 import { requestIsAuthorized } from '../../../lib/auth';
-import { IMAGE_TYPES, resolveInside } from '../../../lib/files';
+import { IMAGE_TYPES, resolveInside, sandboxHeaders } from '../../../lib/files';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -49,7 +49,7 @@ export async function GET(request) {
     };
     if (status === 206) headers['content-range'] = `bytes ${start}-${end}/${stat.size}`;
     if (!inlineExtensions.has(extension)) headers['content-disposition'] = `attachment; filename*=UTF-8''${encodeURIComponent(path.basename(target))}`;
-    if (extension === '.html' || extension === '.htm') headers['content-security-policy'] = "sandbox; default-src 'none'; img-src data: blob:; style-src 'unsafe-inline';";
+    Object.assign(headers, sandboxHeaders(extension));
     const stream = createReadStream(target, { start, end });
     return new NextResponse(Readable.toWeb(stream), { status, headers });
   } catch (error) {
