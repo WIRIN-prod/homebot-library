@@ -3,15 +3,16 @@ name: ignis-docker
 services:
   reader:
     build: .
-    container_name: homebot-reader
+    container_name: ${READER_NAME:-homebot-reader}
     environment:
       DOCS_ROOT: /docs
+      HOST_DOCS_ROOT: ${DOCS_DIR:-/home/w1}
       DOCS_PASSWORD: ${DOCS_PASSWORD:?Add DOCS_PASSWORD to .env}
       AUTH_SECRET: ${AUTH_SECRET:?Add AUTH_SECRET to .env}
     volumes:
-      - /home/w1:/docs:ro
-    expose:
-      - "3000"
+      - "${DOCS_DIR:-/home/w1}:/docs:ro"
+    ports:
+      - "127.0.0.1:${READER_PORT:-13000}:3000" # only Caddy, on this machine
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
@@ -22,9 +23,13 @@ services:
 
   caddy:
     image: caddy:2
-    container_name: ignis-caddy
-    ports:
-      - "18443:443"
+    container_name: ${CADDY_NAME:-ignis-caddy}
+    network_mode: host # so a connection by LAN or Tailscale address gets that address's certificate
+    environment:
+      HOMEBOT_SITES: ${HOMEBOT_SITES:-https://homebot.local:18443}
+      READER_PORT: ${READER_PORT:-13000}
+      TMUXLAB_UPSTREAM: ${TMUXLAB_UPSTREAM:-127.0.0.1:7681}
+      TMUXLAB_KEY: ${TMUXLAB_KEY:?Add TMUXLAB_KEY to .env}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data

@@ -1,8 +1,27 @@
 {
 	auto_https disable_redirects
+	admin off
 }
 
-https://{$IGNIS_HOST:homebot.local}:443 {
+{$HOMEBOT_SITES:https://homebot.local:18443} {
 	tls internal
-	reverse_proxy reader:3000
+
+	# the terminal server on the host: only signed-in requests get through, and Caddy adds its key
+	handle_path /tmux/* {
+		@engine path /api/* /ws
+		handle @engine {
+			route {
+				forward_auth 127.0.0.1:{$READER_PORT:13000} {
+					uri /api/tmux-auth
+				}
+				request_header Authorization "Bearer {$TMUXLAB_KEY}"
+				reverse_proxy {$TMUXLAB_UPSTREAM:127.0.0.1:7681}
+			}
+		}
+		respond 404
+	}
+
+	handle {
+		reverse_proxy 127.0.0.1:{$READER_PORT:13000}
+	}
 }
