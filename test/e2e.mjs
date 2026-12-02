@@ -119,6 +119,7 @@ try {
   });
   const FOLDER = "a b/it's ü";
   await check('open terminal here starts in that exact folder', async () => {
+    await api('/tmux/api/sessions/here', 'DELETE'); // left over from a failed run
     await page.goto(`${BASE}/?path=${encodeURIComponent(FOLDER)}`);
     await page.getByRole('button', { name: 'Open terminal here' }).click();
     const dialog = page.locator('dialog[open]');
@@ -191,8 +192,58 @@ try {
     assert.equal(sockets, 0);
     assert.equal(await page.locator('.xterm').count(), 0);
   });
+  await check('phone key bar: keys, sticky Ctrl, history exit; hidden with a mouse', async () => {
+    await api('/tmux/api/sessions', 'POST', { name: 'e2e', cwd: DOCS }); // the check above closed it
+    await page.goto(`${BASE}/?term=e2e`);
+    await page.locator('.xterm').waitFor();
+    assert.equal(await page.locator('.term-keys').isVisible(), false);
+    const phone = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 390, height: 740 }, hasTouch: true, isMobile: true, storageState: await context.storageState() });
+    await phone.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: BASE });
+    const p = await phone.newPage();
+    p.on('pageerror', (e) => errors.push(e.message));
+    const keys = p.locator('.term-keys');
+    const tap = (name) => keys.getByRole('button', { name, exact: true }).tap();
+    const sees = (re) => p.waitForFunction(([src]) => new RegExp(src).test(document.querySelector('.xterm-rows')?.innerText.replace(/ /g, ' ') || ''), [re.source], { timeout: 8000 });
+    const type = async (t) => { await p.keyboard.type(t); };
+    await p.goto(`${BASE}/?term=e2e`);
+    await p.locator('.term-conn.ok').waitFor();
+    await p.locator('.xterm-screen').tap();
+    await p.waitForTimeout(800);
+    await tap('^C');
+    await type('clear'); await tap('Enter');
+    // arrows move the cursor; Up recalls history
+    await type('echo ac'); await tap('Left'); await type('b'); await tap('Enter');
+    await sees(/(^|\n)abc/);
+    // sticky Ctrl applies to the next typed letter only
+    await type('sleep 60'); await tap('Enter');
+    await tap('Ctrl');
+    assert.equal(await keys.getByRole('button', { name: 'Ctrl' }).getAttribute('aria-pressed'), 'true');
+    await type('c');
+    assert.equal(await keys.getByRole('button', { name: 'Ctrl' }).getAttribute('aria-pressed'), 'false');
+    await type('echo after-$((2+3))'); await tap('Enter');
+    await sees(/after-5/);
+    await p.evaluate(() => navigator.clipboard.writeText('echo from-clip-$((3+3))'));
+    await tap('Paste'); await sees(/from-clip/); await tap('Enter'); await sees(/from-clip-6/);
+    // the bar fits the screen and the whole page does not scroll sideways
+    const box = await keys.boundingBox();
+    assert.ok(box.y + box.height <= 740 && box.width <= 390);
+    assert.ok(await p.evaluate(() => document.documentElement.scrollWidth) <= 390);
+    // typing while scrolled back leaves history first
+    await type('seq 300'); await tap('Enter'); await sees(/\b300\b/);
+    const win = await page.evaluate(() => fetch('/tmux/api/sessions').then((r) => r.json()).then((l) => l.find((s) => s.name === 'e2e').windows[0].index));
+    assert.equal(await api(`/tmux/api/windows/e2e/${win}/scroll`, 'POST', { dir: 'up', lines: 100 }), 200);
+    await p.waitForTimeout(4000); // the pane learns it is in history from the next poll
+    await p.keyboard.insertText('echo back-$((4+4))'); await tap('Enter'); // as a phone keyboard does: no key events
+    await sees(/back-8/);
+    await p.screenshot({ path: `${process.env.STAGE_DIR || '/tmp/homebot-stage'}/phone-keys.png` });
+    await p.setViewportSize({ width: 740, height: 340 }); // landscape with the keyboard open
+    await p.waitForTimeout(500);
+    const low = await keys.boundingBox();
+    assert.ok(low.y + low.height <= 340, `key bar bottom at ${low.y + low.height}`);
+    await phone.close();
+  });
   await check('locking the library sends an open terminal to sign-in', async () => {
-    assert.equal(await api('/tmux/api/sessions', 'POST', { name: 'e2e', cwd: DOCS }), 200);
+    await api('/tmux/api/sessions', 'POST', { name: 'e2e', cwd: DOCS });
     await page.goto(`${BASE}/?term=e2e`);
     await page.locator('.xterm').waitFor();
     assert.equal(await api('/api/auth/logout', 'POST'), 200);

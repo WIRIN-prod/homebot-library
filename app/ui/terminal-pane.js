@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Maximize2, SquareTerminal } from 'lucide-react';
+import KeyBar from './key-bar';
 
 export default function TerminalPane({ session, window: startWindow, data, refresh, onGone, toast, onShowFiles, onFullWidth }) {
   const host = useRef(null);
@@ -11,6 +12,7 @@ export default function TerminalPane({ session, window: startWindow, data, refre
   const [conn, setConn] = useState('wait');
   const [history, setHistory] = useState(false);
   const [tries, setTries] = useState(0);
+  const [mods, setMods] = useState({ ctrl: false, alt: false });
 
   // the window this pane shows: the one its tmux view is on, else the session's active one
   const index = view.current && data ? data.views[view.current] : undefined;
@@ -19,7 +21,7 @@ export default function TerminalPane({ session, window: startWindow, data, refre
 
   useEffect(() => {
     let disposed = false;
-    setConn('wait'); setHistory(false); view.current = null;
+    setConn('wait'); setHistory(false); setMods({ ctrl: false, alt: false }); view.current = null;
     import('../../lib/terminal/engine').then(({ createTerminal }) => {
       if (disposed) return;
       engine.current = createTerminal(host.current, {
@@ -29,6 +31,7 @@ export default function TerminalPane({ session, window: startWindow, data, refre
         onState: (state, retry = 0) => { setConn(state); setTries(retry); },
         onView: (name) => { view.current = name; },
         onScrollback: setHistory,
+        onMods: setMods,
         onGone: () => latest.current.onGone(),
         refresh: () => latest.current.refresh(),
         toast: (message) => latest.current.toast(message),
@@ -51,5 +54,6 @@ export default function TerminalPane({ session, window: startWindow, data, refre
       {conn === '' && <div className="term-banner">{tries > 2 ? 'Can’t reach the terminal server. Retrying…' : 'Reconnecting…'}<button onClick={() => engine.current?.reconnect()}>Retry now</button></div>}
       {history && <div className="term-history">History · scroll down to return<button onClick={() => engine.current?.exitHistory()}>Exit</button></div>}
     </div>
+    <KeyBar engine={engine} mods={mods}/>
   </section>;
 }

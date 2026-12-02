@@ -11,6 +11,7 @@ export const metadata = {
 export const viewport = {
   width: 'device-width',
   initialScale: 1,
+  interactiveWidget: 'resizes-content', // the phone keyboard shrinks the page, so the key bar stays above it
   themeColor: '#f5f6f8',
 };
 
