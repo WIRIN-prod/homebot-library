@@ -12,7 +12,7 @@ export const viewport = {
   width: 'device-width',
   initialScale: 1,
   interactiveWidget: 'resizes-content', // the phone keyboard shrinks the page, so the key bar stays above it
-  themeColor: [{ media: '(prefers-color-scheme: light)', color: '#ffffff' }, { media: '(prefers-color-scheme: dark)', color: '#181818' }],
+  themeColor: [{ media: '(prefers-color-scheme: light)', color: '#ffffff' }, { media: '(prefers-color-scheme: dark)', color: '#1e1e1e' }],
 };
 
 // before the first paint, so a dark theme never flashes white

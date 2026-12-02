@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeHighlight from 'rehype-highlight';
-import { Bot, Check, ChevronLeft, Code2, Copy, FileText, Files as FilesIcon, History, ListTodo, Pencil, RotateCcw, X } from 'lucide-react';
+import { Bot, Check, ChevronLeft, CircleAlert, Code2, Copy, FileText, Files as FilesIcon, History, ListTodo, Pencil, RotateCcw, X } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Attachment, AttachmentContent, AttachmentGroup, AttachmentMedia, AttachmentTitle } from '@/components/ui/attachment';
 import { Bubble, BubbleContent } from '@/components/ui/bubble';
@@ -25,7 +25,6 @@ import { Trace, TraceIcon, TraceLine, TraceTitle } from '@/components/ui/trace';
 import Composer, { setDraft } from './composer';
 import { ChangesSheet, ChatMenu, ContextDialog, McpDialog, RestoreDialog } from './chat-controls';
 import { Steps, Thinking, Tool } from './steps';
-import StatusDot from './status-dot';
 import { agentApi, applyEvent, eventsUrl, fileName, libraryPath, linkTarget, PROVIDERS, splitAttached, shortened, stepSummary, transcript } from '../../lib/chat';
 
 const AGENTS = { claude: [Bot, 'text-claude'], codex: [Code2, 'text-codex'] };
@@ -270,11 +269,11 @@ export default function ChatPane({ session, chatId, past, hostRoot, onOpenFile, 
           extra={{ side }}/>
         : <Button variant="outline" className="self-center" onClick={onReopen}><RotateCcw data-icon="inline-start"/>Reopen as session</Button>}
     </div>
-    {!side && <footer className="status-bar flex h-6 shrink-0 items-center gap-3 border-t bg-sidebar px-3 font-mono text-[0.6875rem] text-muted-foreground">
-      <span className="flex shrink-0 items-center gap-1.5" role="status"><StatusDot state={view?.asks.length ? 'asking' : working ? 'running' : ''} className="size-1.5"/>{view?.asks.length ? 'needs you' : working ? 'working' : session ? 'ready' : 'past chat'}</span>
+    {!side && <footer className="status-bar flex h-6 shrink-0 items-center gap-3 bg-statusbar px-3 font-mono text-[0.6875rem] text-white">
+      <span className="flex shrink-0 items-center gap-1.5 font-semibold" role="status">{view?.asks.length ? <CircleAlert className="size-3"/> : working ? <Spinner className="size-3"/> : <Check className="size-3"/>}{view?.asks.length ? 'needs you' : working ? 'working' : session ? 'ready' : 'past chat'}</span>
       <span className="min-w-0 flex-1 truncate" title={cwd}>{shortened(cwd, '')}</span>
-      {percent !== null && <button type="button" className="context-meter shrink-0 cursor-pointer hover:text-foreground" onClick={() => setPanel('context')} aria-label={`Context ${percent}% used`}>context {percent}%</button>}
-      <span className={`shrink-0 ${agentTone}`}>{PROVIDERS[provider]}</span>
+      {percent !== null && <button type="button" className="context-meter shrink-0 cursor-pointer hover:underline" onClick={() => setPanel('context')} aria-label={`Context ${percent}% used`}>context {percent}%</button>}
+      <span className="shrink-0">{PROVIDERS[provider]}</span>
     </footer>}
     {session && !side && <>
       <ContextDialog chatId={id} open={panel === 'context'} onClose={() => setPanel('')}/>
