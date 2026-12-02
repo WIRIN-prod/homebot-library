@@ -1,0 +1,8 @@
+// What the service accepts from a request.
+import fs from 'node:fs';
+import path from 'node:path';
+
+export const MODES = ['ask', 'edits', 'read'];
+export const MODEL_RE = /^[\w.:-]{1,64}$/;
+export const fail = (status, message) => Object.assign(new Error(message), { status });
+export const isFolder = (p) => typeof p === 'string' && path.isAbsolute(p) && (() => { try { return fs.statSync(p).isDirectory(); } catch { return false; } })();
