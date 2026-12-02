@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   ArrowRight, BookOpenText, Check, ChevronDown, ChevronRight, Command, FileText, Folder, GalleryVerticalEnd, Home,
-  LogOut, Menu, Moon, PanelLeftClose, PanelLeftOpen, Plus, Search, ShieldCheck, SquareTerminal, Sun, X, File,
+  LogOut, Menu, MessageSquarePlus, Moon, PanelLeftClose, PanelLeftOpen, Plus, Search, ShieldCheck, SquareTerminal, Sun, X, File,
 } from 'lucide-react';
 import Files, { FILE_ICON, parentOf } from './files';
 import TerminalPane from './terminal-pane';
@@ -13,14 +13,17 @@ import { SessionDialog, SessionList, useSessions } from './sessions';
 import { hostPath } from '../../lib/terminal/api';
 import { AgentSection, Notices, useAgents } from './agents';
 import { addTab, closeTab } from '../../lib/terminal/tabs';
+import ChatPane, { ChatList, NewChat, useChats } from './chat';
 
 function LoginStatus() { return <span className="safe-status"><span className="status-pip"/> PRIVATE SESSION</span>; }
 
-const readRoute = () => { const q = new URLSearchParams(location.search); return { path: q.get('path'), file: q.get('file') || '', term: q.get('term') || '' }; };
-const toUrl = ({ path, file, term }) => {
+const readRoute = () => { const q = new URLSearchParams(location.search); return { path: q.get('path'), file: q.get('file') || '', term: q.get('term') || '', chat: q.get('chat') || '', cwd: q.get('cwd') || '' }; };
+const toUrl = ({ path, file, term, chat, cwd }) => {
   const q = new URLSearchParams();
-  if (file) q.set('file', file); else if (path != null && (path || term)) q.set('path', path); // "path=" keeps the library beside a terminal
+  if (file) q.set('file', file); else if (path != null && (path || term || chat)) q.set('path', path); // "path=" keeps the library beside a terminal or chat
   if (term) q.set('term', term);
+  if (chat) q.set('chat', chat);
+  if (chat === 'new' && cwd) q.set('cwd', cwd);
   return q.size ? `/?${q}` : '/';
 };
 const clampSplit = (n) => Math.max(25, Math.min(75, n));
@@ -49,10 +52,14 @@ export default function Shell({ hostRoot }) {
   const mainRef = useRef(null);
   const seen = useRef(new Set());
   const { sessions, loaded, error, refresh } = useSessions();
+  const chatList = useChats();
 
   // changes keeps what it does not name, so an open terminal stays while you move around the library, and the reverse
   const navigate = useCallback((changes, { replace = false } = {}) => {
     const next = { ...readRoute(), ...changes };
+    // a terminal and a chat share one place
+    if (changes.term) next.chat = '';
+    if (changes.chat) next.term = '';
     if ('file' in changes && !('path' in changes)) next.path = null;
     if ('path' in changes && !('file' in changes)) next.file = '';
     history[replace ? 'replaceState' : 'pushState']({}, '', toUrl(next));
@@ -60,9 +67,10 @@ export default function Shell({ hostRoot }) {
   }, []);
   // already on it: no extra Back step
   const openSession = useCallback((name) => (readRoute().term === name ? setMobileNav(false) : navigate({ term: name })), [navigate]);
-  const openAgent = useCallback((a) => { setGoto({ session: a.session, window: a.window, pane: a.pane }); openSession(a.session); }, [openSession]);
+  const openChat = useCallback((id, cwd = '') => (readRoute().chat === id && id !== 'new' ? setMobileNav(false) : navigate({ chat: id, cwd })), [navigate]);
+  const openAgent = useCallback((a) => { if (a.chat) return openChat(a.key); setGoto({ session: a.session, window: a.window, pane: a.pane }); openSession(a.session); }, [openSession, openChat]);
   const openSearch = () => { setSearchOpen(true); setTimeout(()=>searchRef.current?.focus(),20); };
-  const goHome = () => navigate({ path: '', term: '' });
+  const goHome = () => navigate({ path: '', term: '', chat: '' });
   const resize = (percent) => { const next = clampSplit(percent); setSplit(next); try { localStorage.setItem('homebot-split', next); } catch {} };
 
   useEffect(() => {
@@ -113,6 +121,7 @@ export default function Shell({ hostRoot }) {
   }
 
   const term = route?.term || '';
+  const chat = route?.chat || '';
   const gone = useCallback((name) => { showToast(`Session ${name} ended`); navigate({ term: '' }, { replace: true }); }, [navigate, showToast]);
   // closed from somewhere else: it was in the list and no longer is
   useEffect(() => {
@@ -143,12 +152,14 @@ export default function Shell({ hostRoot }) {
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
   }, [term, tabs, openSession]);
-  const { notices, dismiss, ...agentList } = useAgents({ sessions, loaded, term, onOpen: openAgent });
+  const { notices, dismiss, ...agentList } = useAgents({ sessions, chats: chatList.chats, loaded: loaded || chatList.loaded, term: term || chat, onOpen: openAgent });
 
   if (!route) return <div className="reader-shell"/>;
   const { file } = route;
   const path = route.path || '';
-  const showFiles = !term || route.path !== null || Boolean(file);
+  const side = term || chat; // what sits beside the files
+  const showFiles = !side || route.path !== null || Boolean(file);
+  const chatFolders = [...new Set(chatList.chats.map((c) => c.cwd))].slice(0, 20);
   const currentFolder = file ? parentOf(file) : path;
 
   function renderLibraryEntry(item,depth=0){
@@ -181,9 +192,13 @@ export default function Shell({ hostRoot }) {
     <div className={`app-body ${sidebarOpen?'':'app-body-collapsed'}`}>
       <aside className={`sidebar ${sidebarOpen?'':'sidebar-collapsed'} ${mobileNav?'mobile-open':''}`}>
         <div className="sidebar-topline"><span>YOUR WORKSPACE</span><button className="icon-button sidebar-collapse" onClick={()=>setSidebarOpen(!sidebarOpen)} title={sidebarOpen?'Collapse sidebar':'Expand sidebar'}>{sidebarOpen?<PanelLeftClose size={16}/>:<PanelLeftOpen size={16}/>}</button></div>
-        <button className={`nav-link ${!term&&!path&&!file?'nav-active':''}`} onClick={goHome}><Home size={17}/><span>All files</span></button>
+        <button className={`nav-link ${!side&&!path&&!file?'nav-active':''}`} onClick={goHome}><Home size={17}/><span>All files</span></button>
+        <button className={`nav-link ${chat?'nav-active':''}`} onClick={()=>openChat('new',hostPath(hostRoot,currentFolder))}><MessageSquarePlus size={17}/><span>New chat</span></button>
         <button className={`nav-link ${term?'nav-active':''}`} onClick={()=>latestSession?openSession(latestSession.name):setDialog({type:'new'})}><SquareTerminal size={17}/><span>Terminal</span></button>
         <button className="nav-link" onClick={openSearch}><Search size={17}/><span>Search</span><kbd>/</kbd></button>
+        <div className="side-section"><div className="section-label"><span>CHATS</span><span className="section-tools">{chatList.chats.some(c=>c.state==='needs')&&<span className="count-pill waiting">{chatList.chats.filter(c=>c.state==='needs').length}</span>}</span></div>
+          <ChatList {...chatList} active={chat} onOpen={openChat}/>
+        </div>
         <AgentSection {...agentList} active={term} onOpen={openAgent}/>
         <div className="side-section"><div className="section-label"><span>SESSIONS</span><button className="section-add" onClick={()=>setDialog({type:'new'})} aria-label="New session" title="New session"><Plus size={14}/></button></div>
           <SessionList sessions={sessions} loaded={loaded} error={error} active={term} onOpen={openSession} onRename={(name)=>setDialog({type:'rename',name})} onClose={(name)=>setDialog({type:'close',name})}/>
@@ -197,15 +212,20 @@ export default function Shell({ hostRoot }) {
         <div className="sidebar-bottom"><div className="storage-card"><div className="storage-icon"><ShieldCheck size={17}/></div><div><b>Your space is private</b><small>Files stay on this server</small></div><span className="storage-status"/></div><div className="sidebar-version">HOME BOT <span>•</span> PERSONAL LIBRARY</div></div>
       </aside>
 
-      <main ref={mainRef} className={`main-pane ${term?'has-term':''}`} style={{'--split':`${split}%`}}>
-        {showFiles&&<div className={term?'split-files':'files-only'} key="files">
+      <main ref={mainRef} className={`main-pane ${term?'has-term':''} ${chat?'has-term has-chat':''}`} style={{'--split':`${split}%`}}>
+        {showFiles&&<div className={side?'split-files':'files-only'} key="files">
           <Files path={path} filePath={file} hidden={hidden} theme={theme} onNavigate={navigate} onToggleHidden={()=>setHidden(h=>!h)} onSearch={openSearch} onOpened={opened} toast={showToast}
-            actions={(folder)=><button className="here-button" onClick={()=>setDialog({type:'new',cwd:hostPath(hostRoot,folder)})} aria-label="Open terminal here"><SquareTerminal size={14}/><span>Open terminal here</span></button>}/>
+            actions={(folder)=><><button className="here-button" onClick={()=>openChat('new',hostPath(hostRoot,folder))} aria-label="New chat here"><MessageSquarePlus size={14}/><span>New chat here</span></button><button className="here-button" onClick={()=>setDialog({type:'new',cwd:hostPath(hostRoot,folder)})} aria-label="Open terminal here"><SquareTerminal size={14}/><span>Open terminal here</span></button></>}/>
         </div>}
-        {term&&showFiles&&<div key="divider" className="split-divider" role="separator" aria-orientation="vertical" aria-label="Resize files and terminal" aria-valuenow={Math.round(split)} aria-valuemin={25} aria-valuemax={75} tabIndex={0}
+        {side&&showFiles&&<div key="divider" className="split-divider" role="separator" aria-orientation="vertical" aria-label={term?'Resize files and terminal':'Resize files and chat'} aria-valuenow={Math.round(split)} aria-valuemin={25} aria-valuemax={75} tabIndex={0}
           onKeyDown={(e)=>{if(e.key==='ArrowLeft')resize(split-2);if(e.key==='ArrowRight')resize(split+2)}}
           onPointerDown={(e)=>e.currentTarget.setPointerCapture(e.pointerId)}
           onPointerMove={(e)=>{if(!e.currentTarget.hasPointerCapture(e.pointerId))return;const box=mainRef.current.getBoundingClientRect();resize((e.clientX-box.left)/box.width*100)}}/>}
+        {chat==='new'&&<NewChat key="new-chat" cwd={route.cwd||hostRoot} folders={chatFolders} onBack={()=>navigate({chat:''})}
+          onStarted={(id)=>{chatList.refresh();navigate({chat:id},{replace:true})}}/>}
+        {chat&&chat!=='new'&&<ChatPane key={chat} id={chat} chat={chatList.chats.find((c)=>c.id===chat)} hostRoot={hostRoot} refresh={chatList.refresh}
+          onOpenFile={(rel)=>navigate({file:rel})} onBack={()=>navigate({chat:'',...(showFiles?{}:{path:currentFolder})})}
+          onShowFiles={showFiles?null:()=>navigate({path:''})}/>}
         {term&&<TerminalPane key={term} session={term} data={sessions.find((s)=>s.name===term)||null} refresh={refresh}
           sessions={sessions} tabs={addTab(tabs||[],term)} onSwitch={openSession} onCloseTab={shutTab}
           goto={goto?.session===term?goto:null} onWent={()=>setGoto(null)} onGone={()=>gone(term)} toast={showToast}

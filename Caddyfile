@@ -31,6 +31,27 @@
 		respond 404
 	}
 
+	# the agent service on the host (chats with Claude and Codex): same rule, its own key
+	handle_path /agents/* {
+		@chats path /api/*
+		handle @chats {
+			route {
+				forward_auth 127.0.0.1:{$READER_PORT:13000} {
+					uri /api/tmux-auth
+				}
+				request_header Authorization "Bearer {$AGENTS_KEY}"
+				reverse_proxy 127.0.0.1:{$AGENTS_PORT:7690} {
+					@refused status 401
+					handle_response @refused {
+						header Content-Type application/json
+						respond `{"error":"The agent service refused Homebot’s key. Check AGENTS_KEY."}` 403
+					}
+				}
+			}
+		}
+		respond 404
+	}
+
 	handle {
 		reverse_proxy 127.0.0.1:{$READER_PORT:13000}
 	}

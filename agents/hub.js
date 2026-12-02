@@ -2,7 +2,16 @@
 const fail = (status, message) => Object.assign(new Error(message), { status });
 const KEEP = 400; // items sent to a screen
 
-export function createHub(providers, { idleMs = 600_000 } = {}) {
+export function createHub(providers, { idleMs = 600_000, cacheMs = 5000 } = {}) {
+  const lists = new Map();
+  const listed = (name) => {
+    const hit = lists.get(name);
+    if (hit && Date.now() - hit.at < cacheMs) return hit.value;
+    const value = providers[name].list();
+    lists.set(name, { at: Date.now(), value });
+    value.catch(() => lists.delete(name));
+    return value;
+  };
   const live = new Map(), watchers = new Map(), done = new Set();
   let asks = 0;
   const split = (key) => { const at = key.indexOf(':'); return [providers[key.slice(0, at)], key.slice(at + 1), key.slice(0, at)]; };
@@ -87,8 +96,8 @@ export function createHub(providers, { idleMs = 600_000 } = {}) {
     providers: Object.keys(providers),
     async list() {
       const chats = new Map(), errors = [];
-      await Promise.all(Object.entries(providers).map(async ([name, provider]) => {
-        try { for (const c of await provider.list()) chats.set(`${name}:${c.id}`, { ...c, id: `${name}:${c.id}`, provider: name, state: done.has(`${name}:${c.id}`) ? 'done' : 'idle', line: '' }); }
+      await Promise.all(Object.keys(providers).map(async (name) => {
+        try { for (const c of await listed(name)) chats.set(`${name}:${c.id}`, { ...c, id: `${name}:${c.id}`, provider: name, state: done.has(`${name}:${c.id}`) ? 'done' : 'idle', line: '' }); }
         catch (e) { errors.push(`${name}: ${e.message}`); }
       }));
       for (const [key, chat] of live) {
@@ -115,8 +124,12 @@ export function createHub(providers, { idleMs = 600_000 } = {}) {
         const [provider, id] = split(key);
         chat = live.get(key) || blank(found.provider, found.cwd, mode || 'ask');
         Object.assign(chat, { key, title: found.title, created: found.created });
-        for (const it of await provider.history(id)) chat.items.set(it.id, it);
-        live.set(key, chat);
+        const history = await provider.history(id);
+        if (live.has(key)) chat = live.get(key); // another message got here first: share its chat
+        else {
+          for (const it of history) chat.items.set(it.id, it);
+          live.set(key, chat);
+        }
       }
       if (chat.working || chat.asks.size) throw fail(409, 'It is still replying. Stop it first, or wait.');
       clearTimeout(chat.timer);
@@ -149,7 +162,9 @@ export function createHub(providers, { idleMs = 600_000 } = {}) {
       else {
         await info(key);
         const [provider, id] = split(key);
-        first = snapshot(await provider.history(id), live.get(key));
+        const history = await provider.history(id);
+        const now = live.get(key); // it may have started while we were reading
+        first = snapshot(now ? [...now.items.values()] : history, now);
       }
       done.delete(key);
       if (!watchers.has(key)) watchers.set(key, new Set());

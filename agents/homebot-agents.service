@@ -1,0 +1,15 @@
+# Copy to ~/.config/systemd/user/, then: systemctl --user daemon-reload && systemctl --user enable --now homebot-agents
+# Assumes the repo at ~/homebot-library and `claude` and `codex` already signed in for this user.
+[Unit]
+Description=Homebot agent service (chats with Claude and Codex)
+After=network-online.target
+
+[Service]
+WorkingDirectory=%h/homebot-library/agents
+EnvironmentFile=%h/.config/homebot/agents.env
+Environment=PATH=%h/.local/bin:%h/.npm-global/bin:%h/.cargo/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/node server.js
+Restart=on-failure
+
+[Install]
+WantedBy=default.target

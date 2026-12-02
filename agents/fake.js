@@ -32,7 +32,7 @@ export function fakeProvider(name) {
           say(`You chose ${reply.answers?.q?.[0] || 'nothing'}.`);
         } else if (/edit/.test(text)) {
           item({ id: `t${++n}`, kind: 'tool', name: 'Edit', summary: `${chat.cwd}/note.md`, files: [`${chat.cwd}/note.md`], status: 'ok', output: '' });
-          say('I **edited** the note.\n\n![tracker](https://example.invalid/p.png)\n\n<img src=x onerror="window.__pwned=1">');
+          say('I **edited** [the note](note.md).\n\n![tracker](https://example.invalid/p.png)\n\n<img src=x onerror="window.__pwned=1">');
         } else say(`You said: ${text}`);
         emit({ type: 'state', state: 'idle' });
       };

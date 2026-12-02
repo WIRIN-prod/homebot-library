@@ -4,9 +4,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Bell, BellOff, X } from 'lucide-react';
 import { agentNews, listAgents, STATE_LABEL } from '../../lib/terminal/agents';
+import { chatAgents } from '../../lib/chat';
 
 const permission = () => (typeof window.Notification === 'undefined' ? 'unsupported' : window.Notification.permission);
-const headline = (n) => `${n.agent} ${n.session} ${n.kind === 'blocked' ? 'needs you' : 'finished'}`;
+const headline = (n) => `${n.agent} ${n.label || n.session} ${n.kind === 'blocked' ? 'needs you' : 'finished'}`;
 export const wantsHiddenUpdates = () => { try { return localStorage.getItem('homebot-notify') !== 'off' && permission() === 'granted'; } catch { return false; } };
 
 // a short two-tone sound, no audio file
@@ -33,8 +34,8 @@ async function tellSystem(n, open) {
   } catch {}
 }
 
-export function useAgents({ sessions, loaded, term, onOpen }) {
-  const agents = useMemo(() => listAgents(sessions), [sessions]);
+export function useAgents({ sessions, chats, loaded, term, onOpen }) {
+  const agents = useMemo(() => [...listAgents(sessions), ...chatAgents(chats)], [sessions, chats]);
   const [on, setOn] = useState(true);
   const [asked, setAsked] = useState('unsupported');
   const [notices, setNotices] = useState([]);
@@ -88,9 +89,11 @@ export function useAgents({ sessions, loaded, term, onOpen }) {
   return { agents, waiting, notices, dismiss, on, toggle, canAllow: on && asked === 'default', allow };
 }
 
-export function AgentSection({ agents, waiting, on, toggle, canAllow, allow, active, onOpen }) {
+export function AgentSection({ agents: every, on, toggle, canAllow, allow, active, onOpen }) {
+  const agents = every.filter((a) => !a.chat); // chats have their own list
+  const waiting = agents.filter((a) => a.state === 'blocked').length;
   return <div className="side-section">
-    <div className="section-label"><span>AGENTS</span><span className="section-tools">
+    <div className="section-label"><span>TERMINAL AGENTS</span><span className="section-tools">
       {waiting > 0 && <span className="count-pill waiting">{waiting}</span>}
       <button className="section-add" onClick={toggle} aria-label="Agent notifications" aria-pressed={on} title={on ? 'Notifications on' : 'Notifications off'}>{on ? <Bell size={13}/> : <BellOff size={13}/>}</button>
     </span></div>

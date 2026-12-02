@@ -13,6 +13,26 @@ A private, read-only file library for browsing Markdown, code, configuration, te
 - The source folder is mounted read-only: the file browser cannot write or delete. The terminal can.
 - Paths are checked against the library root, and links through symlinks outside that root are rejected.
 
+## Chats
+
+Talk to Claude Code and Codex as chats beside your files: live replies, Allow/Deny buttons, questions, stop, and your past conversations from both. Homebot stores no conversations itself.
+
+The agents run on the host in a small service (`agents/`), outside Docker, using the sign-ins `claude` and `codex` already have there.
+
+```sh
+cd agents && npm install
+mkdir -p ~/.config/homebot
+printf 'AGENTS_KEY=%s\n' "$(openssl rand -hex 32)" > ~/.config/homebot/agents.env
+chmod 600 ~/.config/homebot/agents.env      # put the same AGENTS_KEY line in .env
+cp homebot-agents.service ~/.config/systemd/user/
+systemctl --user daemon-reload && systemctl --user enable --now homebot-agents
+```
+
+- Sign-in to Homebot unlocks the agents, which can run commands on this machine. The passphrase must be at least 16 characters.
+- Restarting the service stops replies in progress. Conversations can be continued.
+- Close a conversation in the terminal before continuing it in a chat.
+- Claude: SDK use with a Claude plan signed in on your own machine is billed as Anthropic's help pages describe, and that can change. Do not offer your plan to other people; anyone else running this should use their own sign-in or API key, within Anthropic's terms.
+
 ## Terminal
 
 Homebot also runs terminals on the server, through a [tmuxlab](https://github.com/WIRIN-prod/tmuxlab) server on the same machine:

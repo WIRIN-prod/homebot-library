@@ -1,6 +1,7 @@
 import '@xterm/xterm/css/xterm.css';
 import './globals.css';
 import './terminal.css';
+import './chat.css';
 
 export const metadata = {
   title: 'Homebot Library',

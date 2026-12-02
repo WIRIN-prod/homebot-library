@@ -98,3 +98,17 @@ test('an agent that cannot start is an error, not a hang', async (t) => {
   await assert.rejects(hub.create({ provider: 'claude', cwd: os.tmpdir(), text: 'hi', mode: 'ask' }), /not signed in/);
   assert.deepEqual((await hub.list()).chats, []);
 });
+
+test('two messages at once to an old chat start one agent', async (t) => {
+  const provider = fakeProvider('claude');
+  const first = createHub({ claude: provider });
+  const id = await first.create({ provider: 'claude', cwd: os.tmpdir(), text: 'hi', mode: 'ask' });
+  await new Promise((r) => setTimeout(r, 100));
+  let opened = 0;
+  const slow = { ...provider, history: async (x) => { await new Promise((r) => setTimeout(r, 20)); return provider.history(x); }, open: (o) => { opened++; return provider.open(o); } };
+  const hub = createHub({ claude: slow });
+  t.after(() => { first.close(); hub.close(); });
+  const results = await Promise.allSettled([hub.send(id, 'wait one'), hub.send(id, 'wait two')]);
+  assert.deepEqual(results.map((r) => r.status).sort(), ['fulfilled', 'rejected']);
+  assert.equal(opened, 1);
+});

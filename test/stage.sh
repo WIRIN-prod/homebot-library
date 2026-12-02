@@ -8,11 +8,18 @@ STAGE="${STAGE_DIR:-/tmp/homebot-stage}"
 TMUXLAB_DIR="${TMUXLAB_DIR:-/home/w1/tmuxlab}"
 export READER_NAME=homebot-stage-reader CADDY_NAME=homebot-stage-caddy READER_PORT=13001 \
   HOMEBOT_SITES=https://localhost:18444 TMUXLAB_UPSTREAM=127.0.0.1:7682 TMUXLAB_KEY=stage-token-1234 \
-  DOCS_PASSWORD=stage-passphrase-0123 AUTH_SECRET=stage-secret-0123456789 DOCS_DIR="$STAGE/docs"
+  DOCS_PASSWORD=stage-passphrase-0123 AUTH_SECRET=stage-secret-0123456789 DOCS_DIR="$STAGE/docs" \
+  AGENTS_PORT=7691 AGENTS_KEY=stage-agents-key-0123
 compose() { docker compose -p homebot-webos --env-file /dev/null "$@"; }
 engine_start() {
   (cd "$TMUXLAB_DIR" && TMUXLAB_SOCKET=tlstage TMUXLAB_HOME="$STAGE/conf" TMUXLAB_TOKEN="${STAGE_ENGINE_TOKEN:-stage-token-1234}" PORT=7682 HOST=127.0.0.1 \
     nohup node server.js > "$STAGE/engine.log" 2>&1 & echo $! > "$STAGE/engine.pid")
+}
+agents_stop() { [ -f "$STAGE/agents.pid" ] && kill "$(cat "$STAGE/agents.pid")" 2>/dev/null || true; rm -f "$STAGE/agents.pid"; }
+agents_start() { # stand-in agents: no model, no cost
+  agents_stop
+  AGENTS_FAKE=1 nohup node agents/server.js > "$STAGE/agents.log" 2>&1 &
+  echo $! > "$STAGE/agents.pid"
 }
 engine_stop() { [ -f "$STAGE/engine.pid" ] && kill "$(cat "$STAGE/engine.pid")" 2>/dev/null || true; rm -f "$STAGE/engine.pid"; }
 case "${1:-}" in
@@ -31,10 +38,12 @@ AGENT
     chmod a+rx "$STAGE/docs/claude"
     chmod -R a+rX "$STAGE/docs"
     [ -f "$STAGE/engine.pid" ] || engine_start
+    agents_start
     compose up -d --build --wait ;;
   down)
     compose down -v
     engine_stop
+    agents_stop
     tmux -L tlstage kill-server 2>/dev/null || true ;;
   engine-stop) engine_stop ;;
   engine-start) engine_start ;;
