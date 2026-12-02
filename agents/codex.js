@@ -73,17 +73,18 @@ export function codexProvider(server = rpc()) {
         .catch((e) => { throw /active writer/.test(e.message) ? new Error('This conversation is open somewhere else, such as a terminal. Close it there first.') : e; });
       const threadId = opened.thread.id;
       const seen = new Map(), asking = new AbortController();
-      let turnId = '';
+      let turnId = '', trouble = '';
       const item = (raw) => { const it = codexItem(raw); if (it) { seen.set(it.id, it); emit({ type: 'item', item: it }); } };
       server.threads.set(threadId, {
         closed: (why) => emit({ type: 'closed', error: why }),
         event(method, p) {
-          if (method === 'turn/started') turnId = p.turn.id;
+          if (method === 'turn/started') { turnId = p.turn.id; trouble = ''; }
+          if (method === 'error' && !p.willRetry) trouble = p.error?.message || '';
           if (method === 'item/started' || method === 'item/completed') item(p.item);
           if (method === 'item/agentMessage/delta') emit({ type: 'delta', id: p.itemId, text: p.delta });
           if (method === 'turn/completed') {
             if (p.turn.status === 'interrupted') emit({ type: 'item', item: { id: `n:${p.turn.id}`, kind: 'note', text: 'Stopped' } });
-            if (p.turn.status === 'failed') emit({ type: 'item', item: { id: `n:${p.turn.id}`, kind: 'note', text: p.turn.error?.message || 'Codex could not finish.' } });
+            if (p.turn.status === 'failed') emit({ type: 'item', item: { id: `n:${p.turn.id}`, kind: 'note', text: p.turn.error?.message || trouble || 'Codex could not finish.' } });
             emit({ type: 'state', state: 'idle' });
           }
         },

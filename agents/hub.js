@@ -105,7 +105,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000 } = {}) 
       const chat = live.get(key);
       if (!chat) return { state: done.has(key) ? 'done' : 'idle', line: '' };
       const asking = chat.asks.values().next().value?.ask;
-      const last = [...chat.items.values()].findLast((i) => i.kind === 'assistant' && i.text);
+      const last = [...chat.items.values()].findLast((i) => (i.kind === 'assistant' || i.kind === 'note') && i.text);
       return { state: asking ? 'needs' : chat.working ? 'working' : done.has(key) ? 'done' : 'idle', line: (asking?.questions?.[0]?.question || asking?.detail || last?.text.replace(/[*_`#>\[\]]+/g, '') || '').slice(0, 140) };
     },
     release(key) {
