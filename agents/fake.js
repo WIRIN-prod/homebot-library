@@ -33,7 +33,11 @@ export function fakeProvider(name) {
       };
       const run = async (text) => {
         if (/wait/.test(text)) return;
-        if (/think/.test(text)) { item({ id: `h${++n}`, kind: 'thinking', text: 'Weighing it up.' }); item({ id: `k${++n}`, kind: 'task', task: 'k', text: 'Watch the build', status: 'running', output: '' }); say('Thought about it.'); }
+        if (/many/.test(text)) {
+          const step = (name, summary, status = 'ok') => item({ id: `t${++n}`, kind: 'tool', name, summary, files: [], status, output: `${name} output` });
+          step('Read', `${chat.cwd}/README.md`); step('Grep', 'createHub'); step('Bash', 'npm test', 'error'); step('Edit', `${chat.cwd}/src/app.js`);
+          say('## Found it\n\nThe check in `hub.js` ran **twice**:\n\n- one on open\n- one on [reload](README.md)\n\n```js\n// keep one\nconst open = async (id) => {\n  if (chats.has(id)) return chats.get(id);\n  return start(id, { retries: 3, name: "main" });\n};\n```');
+        } else if (/think/.test(text)) { item({ id: `h${++n}`, kind: 'thinking', text: 'Weighing it up.' }); item({ id: `k${++n}`, kind: 'task', task: 'k', text: 'Watch the build', status: 'running', output: '' }); say('Thought about it.'); }
         else if (/run/.test(text)) {
           const tool = { id: `t${++n}`, kind: 'tool', name: 'Bash', summary: 'npm test', files: [], status: 'running', output: '' };
           item(tool);

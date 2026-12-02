@@ -98,7 +98,7 @@ export default function Shell({ hostRoot }) {
   const goHome = () => navigate({ path: '', term: '', chat: '', s: '' });
 
   useEffect(() => {
-    try { setTheme(localStorage.getItem('homebot-theme') || 'light'); setRecent(JSON.parse(localStorage.getItem('homebot-recent')||'[]')); } catch {}
+    try { setTheme(localStorage.getItem('homebot-theme') || 'dark'); setRecent(JSON.parse(localStorage.getItem('homebot-recent')||'[]')); } catch {}
     try { setTabs(JSON.parse(localStorage.getItem('homebot-tabs') || '[]')); } catch { setTabs([]); }
     setRoute(readRoute());
     const onPop = () => setRoute(readRoute());
@@ -321,6 +321,6 @@ export default function Shell({ hostRoot }) {
       if(result.type==='close'&&term===result.from)navigate({term:''},{replace:true});
     }}/>
     <Notices notices={notices} onOpen={openAgent} onDismiss={dismiss}/>
-    <Toaster theme={theme || 'light'} position="bottom-center"/>
+    <Toaster theme={theme || 'dark'} position="bottom-center"/>
   </SidebarProvider>;
 }

@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeHighlight from 'rehype-highlight';
-import { Brain, ChevronLeft, Copy, FileText, Files as FilesIcon, History, ListTodo, MessageSquare, Pencil, RotateCcw, Terminal, X } from 'lucide-react';
+import { Bot, Check, ChevronLeft, Code2, Copy, FileText, Files as FilesIcon, History, ListTodo, Pencil, RotateCcw, X } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Attachment, AttachmentContent, AttachmentGroup, AttachmentMedia, AttachmentTitle } from '@/components/ui/attachment';
 import { Bubble, BubbleContent } from '@/components/ui/bubble';
@@ -21,15 +21,32 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '
 import { Skeleton } from '@/components/ui/skeleton';
 import { Spinner } from '@/components/ui/spinner';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
-import { Trace, TraceCollapsible, TraceCollapsibleContent, TraceCollapsibleTrigger, TraceIcon, TraceLine, TraceTitle } from '@/components/ui/trace';
+import { Trace, TraceIcon, TraceLine, TraceTitle } from '@/components/ui/trace';
 import Composer, { setDraft } from './composer';
-import { ChangesSheet, ChatMenu, ContextDialog, Diff, McpDialog, RestoreDialog } from './chat-controls';
-import { agentApi, applyEvent, eventsUrl, fileName, libraryPath, linkTarget, PROVIDERS, splitAttached } from '../../lib/chat';
+import { ChangesSheet, ChatMenu, ContextDialog, McpDialog, RestoreDialog } from './chat-controls';
+import { Steps, Thinking, Tool } from './steps';
+import StatusDot from './status-dot';
+import { agentApi, applyEvent, eventsUrl, fileName, libraryPath, linkTarget, PROVIDERS, splitAttached, shortened, stepSummary, transcript } from '../../lib/chat';
 
-const folderName = (p) => p.split('/').filter(Boolean).pop() || p;
+const AGENTS = { claude: [Bot, 'text-claude'], codex: [Code2, 'text-codex'] };
+const STARTERS = ['Explain how this project is laid out', 'What changed since the last commit?', 'Look for bugs in this folder', 'Run the tests and fix what fails'];
+
+// a code block with its language and a copy button
+function CodeBlock({ children, node, ...props }) {
+  const pre = useRef(null);
+  const [copied, setCopied] = useState(false);
+  const language = /language-([\w+#-]+)/.exec(children?.props?.className || '')?.[1] || 'text';
+  const copyIt = () => navigator.clipboard?.writeText(pre.current.textContent).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); }, () => {});
+  return <div className="code-block">
+    <div className="flex items-center justify-between border-b pr-1 pl-3 font-mono text-xs text-muted-foreground"><span>{language}</span>
+      <Button variant="ghost" size="icon-xs" onClick={copyIt} aria-label="Copy code" title="Copy code">{copied ? <Check/> : <Copy/>}</Button></div>
+    <pre ref={pre} {...props}>{children}</pre>
+  </div>;
+}
 
 // agent text is untrusted: no raw HTML (react-markdown's default), and images stay links so nothing is fetched by itself
 const markdownFor = (link) => ({
+  pre: CodeBlock,
   a: ({ href, children }) => {
     const to = link(href || '');
     if (to.url) return <a href={to.url} target="_blank" rel="noopener noreferrer">{children}</a>;
@@ -39,47 +56,34 @@ const markdownFor = (link) => ({
 });
 
 const TRACE = { running: 'running', error: 'error' };
-
 const copy = (text) => navigator.clipboard?.writeText(text).catch(() => {});
 function Action({ label, onClick, children }) {
   return <Button variant="ghost" size="icon-xs" className="text-muted-foreground pointer-fine:opacity-0 group-hover/msg:opacity-100 focus-visible:opacity-100" onClick={onClick} aria-label={label} title={label}>{children}</Button>;
 }
 
-function Item({ item, onFile, markdown, thinking, onEdit, onRestore, onStopTask }) {
+function Item({ item, cwd, onFile, markdown, onEdit, onRestore, onStopTask }) {
   if (item.kind === 'user') {
     const { text, files } = splitAttached(item.text);
-    return <Message align="end" className="msg-user group/msg"><MessageContent className="items-end gap-1">
+    return <Message className="msg-user group/msg"><MessageContent className="gap-1">
       {files.length > 0 && <AttachmentGroup className="max-w-full">{files.map((f) => <Attachment key={f} size="xs" title={f}><AttachmentMedia><FileText/></AttachmentMedia><AttachmentContent><AttachmentTitle>{fileName(f)}</AttachmentTitle></AttachmentContent></Attachment>)}</AttachmentGroup>}
-      <Bubble variant="secondary" align="end"><BubbleContent className="whitespace-pre-wrap">{text}</BubbleContent></Bubble>
-      <div className="flex">
+      <div className="flex w-full gap-2 rounded-md border border-l-2 border-l-primary bg-card px-3 py-2 text-sm leading-6">
+        <span className="font-mono font-semibold text-link select-none" aria-hidden="true">❯</span><div className="min-w-0 flex-1 whitespace-pre-wrap wrap-anywhere text-accent-foreground">{text}</div>
+      </div>
+      <div className="flex justify-end">
         <Action label="Copy message" onClick={() => copy(text)}><Copy/></Action>
         {onEdit && <Action label="Edit and resend (in a fork)" onClick={() => onEdit(item)}><Pencil/></Action>}
         {onRestore && <Action label="Restore files to before this" onClick={() => onRestore(item)}><History/></Action>}
       </div>
     </MessageContent></Message>;
   }
-  if (item.kind === 'note') return <Marker className="msg-note"><MarkerContent className="whitespace-pre-wrap">{item.text}</MarkerContent></Marker>;
-  if (item.kind === 'assistant') return item.text ? <Message className="msg-agent group/msg"><MessageContent className="gap-1"><Bubble variant="ghost"><BubbleContent><div className="markdown-body"><ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight]} components={markdown}>{item.text}</ReactMarkdown></div></BubbleContent></Bubble><div className="flex"><Action label="Copy reply" onClick={() => copy(item.text)}><Copy/></Action></div></MessageContent></Message> : null;
-  if (item.kind === 'thinking') return thinking ? <Trace className="msg-thinking"><TraceCollapsible>
-    <TraceCollapsibleTrigger><TraceLine><TraceIcon><Brain/></TraceIcon><TraceTitle>Thinking</TraceTitle></TraceLine></TraceCollapsibleTrigger>
-    <TraceCollapsibleContent><p className="text-sm whitespace-pre-wrap text-muted-foreground">{item.text}</p></TraceCollapsibleContent>
-  </TraceCollapsible></Trace> : null;
+  if (item.kind === 'note') return <Marker className="msg-note font-mono text-xs"><MarkerContent className="whitespace-pre-wrap">{item.text}</MarkerContent></Marker>;
+  if (item.kind === 'assistant') return <Message className="msg-agent group/msg"><MessageContent className="gap-1"><Bubble variant="ghost" className="w-full"><BubbleContent className="w-full"><div className="markdown-body"><ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight]} components={markdown}>{item.text}</ReactMarkdown></div></BubbleContent></Bubble><div className="flex"><Action label="Copy reply" onClick={() => copy(item.text)}><Copy/></Action></div></MessageContent></Message>;
+  if (item.kind === 'thinking') return <Thinking item={item}/>;
   if (item.kind === 'task') return <Trace className={`msg-task ${item.status}`}>
-    <TraceLine status={TRACE[item.status]}><TraceIcon><ListTodo/></TraceIcon><TraceTitle><b className="font-medium">Task</b> {item.text}{item.output && <span className="text-muted-foreground"> · {item.output}</span>}</TraceTitle></TraceLine>
+    <TraceLine status={TRACE[item.status]} className="font-mono text-xs"><TraceIcon className="text-claude"><ListTodo/></TraceIcon><TraceTitle><b className="font-semibold">Task</b> {item.text}{item.output && <span className="text-muted-foreground"> · {item.output}</span>}</TraceTitle></TraceLine>
     {item.status === 'running' && onStopTask && <Button variant="outline" size="xs" className="w-fit" onClick={() => onStopTask(item)}>Stop task</Button>}
   </Trace>;
-  return <Trace className={`msg-tool ${item.status}`}>
-    <TraceCollapsible>
-      <TraceCollapsibleTrigger>
-        <TraceLine status={TRACE[item.status]}><TraceIcon><Terminal/></TraceIcon><TraceTitle><b className="font-medium">{item.name}</b> <code className="font-mono text-xs">{item.summary}</code></TraceTitle></TraceLine>
-      </TraceCollapsibleTrigger>
-      <TraceCollapsibleContent>
-        {item.diff && <Diff text={item.diff} className="max-h-72"/>}
-        {(item.output || !item.diff) && <pre className="max-h-72 overflow-auto font-mono text-xs whitespace-pre-wrap">{item.output || (item.status === 'running' ? 'Running…' : 'No output.')}</pre>}
-      </TraceCollapsibleContent>
-    </TraceCollapsible>
-    {item.files.map((f) => { const open = onFile(f); return open && <Button key={f} variant="outline" size="xs" className="tool-file w-fit" onClick={open}><FileText data-icon="inline-start"/>{folderName(f)}</Button>; })}
-  </Trace>;
+  return <Tool item={item} cwd={cwd} onFile={onFile}/>;
 }
 
 function Ask({ ask, onAnswer }) {
@@ -210,6 +214,8 @@ export default function ChatPane({ session, chatId, past, hostRoot, onOpenFile, 
   const showThinking = (on) => { setThinking(on); try { localStorage.setItem('homebot-thinking', on ? 'on' : 'off'); } catch {} };
   const editable = session && !side && !working;
 
+  const [AgentIcon, agentTone] = AGENTS[provider] || AGENTS.claude;
+  const rows = view ? transcript(view.items, thinking) : [];
   const links = useRef(null);
   links.current = (href) => {
     const { url, file } = linkTarget(hostRoot, href, cwd);
@@ -217,11 +223,16 @@ export default function ChatPane({ session, chatId, past, hostRoot, onOpenFile, 
   };
   const markdown = useMemo(() => markdownFor((href) => links.current(href)), []);
 
+  const draw = (item) => <Item item={item} cwd={cwd} onFile={openFile} markdown={markdown}
+    onEdit={editable ? fork : null} onRestore={editable && provider === 'claude' ? setRestoring : null}
+    onStopTask={session && provider === 'claude' ? (task) => act(`chats/${id}/control`, { action: 'stopTask', args: { task: task.task } }) : null}/>;
+
   return <section className={`${side ? 'side-chat' : 'chat-pane'} flex size-full min-h-0 min-w-0 flex-col bg-background`} aria-label={side ? 'Side chat' : 'Chat'}>
     {!side && <header className="flex h-12 shrink-0 items-center gap-2 border-b px-2">
       {nav}
       <Button variant="ghost" size="icon-sm" onClick={onBack} aria-label="Back to files"><ChevronLeft/></Button>
-      <div className="min-w-0 flex-1"><div className="truncate text-sm font-medium">{session?.name || past?.title || 'Past chat'}</div><div className="truncate text-xs text-muted-foreground">{PROVIDERS[provider]}{cwd && ` · ${libraryPath(hostRoot, cwd) ?? cwd}`}</div></div>
+      <AgentIcon className={`size-4 shrink-0 ${agentTone}`} aria-hidden="true"/>
+      <div className="min-w-0 flex-1 truncate text-sm font-medium">{session?.name || past?.title || 'Past chat'}</div>
       {onShowFiles && <Button variant="ghost" size="icon-sm" onClick={onShowFiles} aria-label="Show files" title="Show files beside the chat"><FilesIcon/></Button>}
       {session && <ChatMenu provider={provider} started={!!id} thinking={thinking} onThinking={showThinking} onOpen={setPanel} onFork={() => fork()} onSide={openSide} onRestart={restart}/>}
     </header>}
@@ -232,12 +243,12 @@ export default function ChatPane({ session, chatId, past, hostRoot, onOpenFile, 
           <MessageScrollerContent className="mx-auto w-full max-w-3xl p-4">
             {id && !view && !sending && <div className="flex flex-col gap-3"><Skeleton className="h-10 w-2/3"/><Skeleton className="h-24 w-full"/></div>}
             {!id && !sending && <Empty className="chat-empty">
-              <EmptyHeader><EmptyMedia variant="icon"><MessageSquare/></EmptyMedia><EmptyTitle>{PROVIDERS[provider]} is ready in {libraryPath(hostRoot, cwd) || cwd}</EmptyTitle></EmptyHeader>
+              <EmptyHeader><EmptyMedia variant="icon"><AgentIcon className={agentTone}/></EmptyMedia><EmptyTitle className="wrap-anywhere">{PROVIDERS[provider]} is ready in <span className="font-mono text-link">{libraryPath(hostRoot, cwd) || cwd}</span></EmptyTitle></EmptyHeader>
+              {session && !side && <EmptyContent className="gap-1.5">{STARTERS.map((text) => <Button key={text} variant="outline" size="sm" className="starter h-auto w-full justify-start py-2 text-left font-mono text-xs whitespace-normal" onClick={() => setRestore({ messages: [text] })}><span className="text-link" aria-hidden="true">❯</span>{text}</Button>)}</EmptyContent>}
             </Empty>}
-            {view?.items.map((item) => <MessageScrollerItem key={item.id} messageId={item.id} scrollAnchor={item.kind === 'user'}>
-              <Item item={item} onFile={openFile} markdown={markdown} thinking={thinking}
-                onEdit={editable ? fork : null} onRestore={editable && provider === 'claude' ? setRestoring : null}
-                onStopTask={session && provider === 'claude' ? (task) => act(`chats/${id}/control`, { action: 'stopTask', args: { task: task.task } }) : null}/>
+            {rows.map((row, at) => <MessageScrollerItem key={row.id} messageId={row.id} scrollAnchor={row.user}>
+              {row.reply && <div className={`msg-who mb-2 flex items-center gap-1.5 font-mono text-xs font-semibold ${agentTone}`}><AgentIcon className="size-3.5" aria-hidden="true"/>{PROVIDERS[provider]}</div>}
+              {row.steps ? <Steps items={row.steps} live={working && at === rows.length - 1} summary={stepSummary(row.steps)}>{row.steps.map((item) => <div key={item.id}>{draw(item)}</div>)}</Steps> : draw(row.item)}
             </MessageScrollerItem>)}
             {sending && <MessageScrollerItem key="sending" messageId="sending"><Item item={{ kind: 'user', text: sending }}/></MessageScrollerItem>}
             {(sending || view?.state === 'working') && !view?.asks.length && <Marker className="msg-working" role="status"><MarkerIcon><Spinner/></MarkerIcon><MarkerContent className="shimmer">Working</MarkerContent></Marker>}
@@ -256,9 +267,15 @@ export default function ChatPane({ session, chatId, past, hostRoot, onOpenFile, 
       </div>)}
       {session ? <Composer session={current} provider={provider} cwd={cwd} catalog={catalog} busy={working} canStop={!!id && !restarting} restore={restore}
           onSend={send} onStop={stop} onChange={change}
-          extra={{ side, meter: percent !== null && !side && <Button variant="ghost" size="sm" className="context-meter text-muted-foreground" onClick={() => setPanel('context')} aria-label={`Context ${percent}% used`}>{percent}%</Button> }}/>
+          extra={{ side }}/>
         : <Button variant="outline" className="self-center" onClick={onReopen}><RotateCcw data-icon="inline-start"/>Reopen as session</Button>}
     </div>
+    {!side && <footer className="status-bar flex h-6 shrink-0 items-center gap-3 border-t bg-sidebar px-3 font-mono text-[0.6875rem] text-muted-foreground">
+      <span className="flex shrink-0 items-center gap-1.5" role="status"><StatusDot state={view?.asks.length ? 'asking' : working ? 'running' : ''} className="size-1.5"/>{view?.asks.length ? 'needs you' : working ? 'working' : session ? 'ready' : 'past chat'}</span>
+      <span className="min-w-0 flex-1 truncate" title={cwd}>{shortened(cwd, '')}</span>
+      {percent !== null && <button type="button" className="context-meter shrink-0 cursor-pointer hover:text-foreground" onClick={() => setPanel('context')} aria-label={`Context ${percent}% used`}>context {percent}%</button>}
+      <span className={`shrink-0 ${agentTone}`}>{PROVIDERS[provider]}</span>
+    </footer>}
     {session && !side && <>
       <ContextDialog chatId={id} open={panel === 'context'} onClose={() => setPanel('')}/>
       <McpDialog chatId={id} open={panel === 'mcp'} onClose={() => setPanel('')} onRestart={restart}/>

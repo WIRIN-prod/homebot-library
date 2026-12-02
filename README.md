@@ -8,7 +8,7 @@ A private, read-only file library for browsing Markdown, code, configuration, te
 - Read Markdown with tables, task lists, local images, links, syntax-highlighted code blocks, and Mermaid diagrams.
 - Read common source and configuration files with syntax highlighting; preview images, PDFs, HTML, CSV/TSV, audio, and video in their native viewers.
 - Browse other file types and download them even when the browser cannot render them natively.
-- Copy or download files, switch between light and dark themes, and revisit recently opened files.
+- Copy or download files, switch between VS Code-style dark (the default) and light themes, and revisit recently opened files.
 - Sign in with a shared passphrase before the file APIs are available.
 - The source folder is mounted read-only: the file browser cannot write or delete. The terminal can.
 - Paths are checked against the library root, and links through symlinks outside that root are rejected.

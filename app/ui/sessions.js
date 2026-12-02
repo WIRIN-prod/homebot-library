@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
+import { SquareTerminal } from 'lucide-react';
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -38,7 +39,7 @@ export function SessionList({ sessions, active, onOpen, onGo, onRename, onClose 
     // an agent inside says more than the program name; one that is asking is where a tap goes
     const agents = listAgents([s]);
     const agent = agents.find((a) => a.state === 'blocked') || agents[0];
-    return <SessionRow key={s.name} name={s.name} active={active === s.name} state={asking ? 'asking' : running ? 'running' : agent?.state === 'done' ? 'finished' : ''}
+    return <SessionRow key={s.name} name={s.name} icon={SquareTerminal} tone="text-shell!" active={active === s.name} state={asking ? 'asking' : running ? 'running' : agent?.state === 'done' ? 'finished' : ''}
       onOpen={() => (agent?.state === 'blocked' && onGo ? onGo(agent) : onOpen(s.name))} onRename={() => onRename(s.name)} onClose={() => onClose(s.name)}>
       {agent ? <>{agent.agent} · <em className={`not-italic ${agent.state === 'blocked' ? 'blocked font-medium text-warning' : ''}`}>{STATE_LABEL[agent.state]}</em>{agent.line && ` · ${agent.line}`}</> : win?.running ? win.cmd : `Terminal · ${folderName(win?.cwd)}`}
     </SessionRow>;

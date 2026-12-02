@@ -40,14 +40,17 @@ const DOT = { needs: 'asking', working: 'running', done: 'finished' };
 const SAYS = { needs: 'needs you', working: 'working', done: 'done', idle: 'idle' };
 const folderName = (p) => p.split('/').filter(Boolean).pop() || '/';
 
+const ICONS = { claude: Bot, codex: Code2 };
+const TONES = { claude: 'text-claude!', codex: 'text-codex!' };
+
 function ChatRows({ sessions, active, onOpen, onEdit }) {
-  return sessions.map((s) => <SessionRow key={s.id} className="chat-row" name={s.name} title={s.cwd} active={active === s.id} state={DOT[s.state]}
+  return sessions.map((s) => <SessionRow key={s.id} className="chat-row" name={s.name} title={s.cwd} active={active === s.id} state={DOT[s.state]} icon={ICONS[s.provider]} tone={TONES[s.provider]}
     onOpen={() => onOpen(s.id)} onRename={() => onEdit({ type: 'edit', session: s })} onClose={() => onEdit({ type: 'close', session: s })}>
     {PROVIDERS[s.provider]} · <em className={s.state === 'needs' ? 'blocked font-medium text-warning not-italic' : 'not-italic'}>{SAYS[s.state]}</em>{s.line && ` · ${s.line}`}
   </SessionRow>);
 }
 
-const ICONS = { claude: Bot, codex: Code2 };
+
 
 export function ProjectList({ workspace, terminals, notify, activeChat, activeTerm, folder, onFolder, onStart, onTerminal, onOpenChat, onEditChat, onOpenTerm, onGo, onEditTerm, onEditProject }) {
   const { projects, loaded, error } = workspace;
@@ -98,7 +101,7 @@ export function ProjectList({ workspace, terminals, notify, activeChat, activeTe
 
   return <SidebarGroup>
     <SidebarGroupLabel className="gap-1">
-      <span className="flex-1">Projects</span>
+      <span className="flex-1 font-semibold tracking-wider uppercase">Projects</span>
       {waiting > 0 && <Badge className="count-pill bg-warning text-background">{waiting}</Badge>}
       <Button variant="ghost" size="icon-xs" onClick={notify.toggle} aria-label="Agent notifications" aria-pressed={notify.on} title={notify.on ? 'Notifications on' : 'Notifications off'}>{notify.on ? <Bell/> : <BellOff/>}</Button>
       <Button variant="ghost" size="icon-xs" onClick={() => onEditProject({ cwd: folder })} aria-label="New project" title="New project"><FolderPlus/></Button>

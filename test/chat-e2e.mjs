@@ -209,6 +209,20 @@ try {
     await dialog(page).getByRole('button', { name: 'Compact now' }).click();
     await pane(page).locator('.msg-note', { hasText: 'Conversation compacted' }).waitFor({ timeout: 8000 });
   });
+  await check('a run of steps folds into one line; code can be copied; the status bar says where', async () => {
+    await send(page, 'many things');
+    await said(page, 'Found it');
+    const steps = pane(page).locator('.msg-steps').last();
+    const toggle = steps.locator('button[aria-expanded]').first();
+    await page.waitForFunction(() => [...document.querySelectorAll('.msg-steps button[aria-expanded]')].at(-1)?.getAttribute('aria-expanded') === 'false', null, { timeout: 8000 });
+    assert.match(await toggle.innerText(), /4 steps · Read, Grep, Bash, Edit.*1 failed/s);
+    assert.equal(await steps.locator('.msg-tool').count(), 0);
+    await toggle.click();
+    assert.equal(await steps.locator('.msg-tool').count(), 4);
+    assert.match(await steps.locator('.msg-tool').first().innerText(), /Read README\.md/);
+    await pane(page).locator('.code-block', { hasText: 'js' }).getByRole('button', { name: 'Copy code' }).waitFor();
+    await pane(page).locator('.status-bar', { hasText: 'ready' }).waitFor({ timeout: 8000 });
+  });
   await check('MCP servers, restart, changes', async () => {
     await menu('MCP servers');
     await dialog(page).getByRole('switch', { name: 'Use notes' }).click();

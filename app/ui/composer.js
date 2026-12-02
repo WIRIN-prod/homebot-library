@@ -136,7 +136,7 @@ export default function Composer({ session, provider, cwd, catalog, busy, canSto
     {suggestions.length > 0 && <div className="suggestions flex max-h-56 flex-col overflow-auto rounded-lg border bg-popover p-1 shadow-md" role="listbox" aria-label={token.kind === 'file' ? 'Files' : 'Commands'}>
       {suggestions.map((s, i) => <Button key={s.insert} variant="ghost" size="sm" role="option" aria-selected={i === picked} className={cn('h-auto shrink-0 justify-start gap-2 py-1.5 text-left', i === picked && 'bg-muted')}
         onMouseDown={(e) => e.preventDefault()} onClick={() => accept(s)}>
-        <span className="shrink-0 font-mono text-xs">{s.name}</span>{s.description && <span className="truncate text-xs font-normal text-muted-foreground">{s.description}</span>}
+        <span className="shrink-0 font-mono text-xs text-link">{s.name}</span>{s.description && <span className="truncate text-xs font-normal text-muted-foreground">{s.description}</span>}
       </Button>)}
     </div>}
     {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
@@ -147,7 +147,7 @@ export default function Composer({ session, provider, cwd, catalog, busy, canSto
         <AttachmentActions><AttachmentAction aria-label={`Remove ${f.name}`} onClick={() => setFiles((old) => old.filter((x) => x.key !== f.key))}><X/></AttachmentAction></AttachmentActions>
       </Attachment>)}
     </AttachmentGroup>}
-    <InputGroup className="has-disabled:bg-transparent has-disabled:opacity-100 dark:has-disabled:bg-input/30">
+    <InputGroup className="bg-secondary has-disabled:bg-secondary has-disabled:opacity-100 dark:bg-secondary">
       <InputGroupTextarea ref={box} value={text} rows={1} className="max-h-48" aria-label="Message" autoFocus={!session.chat} placeholder={busy ? 'Next message…' : 'Message…  / commands, @ files'}
         onChange={(e) => { setText(e.target.value); setCaret(e.target.selectionStart); setDismissed(''); }}
         onSelect={(e) => setCaret(e.target.selectionStart)}
@@ -164,7 +164,6 @@ export default function Composer({ session, provider, cwd, catalog, busy, canSto
           <ModelMenu catalog={catalog} model={session.model} effort={session.effort} onChange={onChange}/>
         </>}
         <span className="ml-auto flex shrink-0 items-center gap-1">
-          {extra?.meter}
           {busy && <InputGroupButton size="icon-sm" variant="secondary" onClick={onStop} disabled={!canStop} aria-label="Stop"><Square/></InputGroupButton>}
           {(!busy || ready) && <InputGroupButton size="icon-sm" variant="default" onClick={send} disabled={!ready} aria-label={busy ? 'Queue message' : 'Send'} title={busy ? 'Send when this reply is done' : 'Send'}><ArrowUp/></InputGroupButton>}
         </span>
