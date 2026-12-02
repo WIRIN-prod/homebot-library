@@ -142,6 +142,107 @@ try {
     await said(page, 'You said: and again');
     await project(page, 'Notes').locator('.chat-row', { hasText: 'hello codex' }).waitFor();
   });
+  const menu = async (name) => { await pane(page).getByRole('button', { name: 'Chat options' }).click(); await page.getByRole('menuitem', { name }).click(); };
+  const box = () => pane(page).getByRole('textbox', { name: 'Message' });
+  const mine = (text) => pane(page).locator('.msg-user', { hasText: text });
+  const start = async () => {
+    await project(page, 'Notes').getByRole('button', { name: 'New in Notes' }).click();
+    await pick(page, 'Claude');
+    await pane(page).locator('.chat-empty').waitFor({ timeout: 8000 });
+  };
+  await check('pick model, effort and permissions', async () => {
+    await start();
+    await pane(page).getByRole('button', { name: 'Model and effort' }).click();
+    await page.getByRole('menuitemradio', { name: 'high' }).click();
+    await page.keyboard.press('Escape');
+    await pane(page).locator('.model-menu', { hasText: 'Fake Large · high' }).waitFor({ timeout: 8000 });
+    await pane(page).getByLabel('Permissions').click();
+    await page.getByRole('option', { name: 'Auto' }).click();
+    await pane(page).getByLabel('Permissions').filter({ hasText: 'Auto' }).waitFor();
+    await pane(page).getByRole('button', { name: 'Model and effort' }).click();
+    await page.getByRole('menuitemradio', { name: 'Fake Small' }).click();
+    await page.keyboard.press('Escape');
+    await pane(page).locator('.model-menu', { hasText: /^Fake Small$/ }).waitFor({ timeout: 8000 });
+  });
+  await check('/ commands and @ files complete as you type', async () => {
+    await box().pressSequentially('/sh');
+    await pane(page).getByRole('option', { name: /\/shout/ }).waitFor();
+    await page.keyboard.press('Enter');
+    assert.equal(await box().inputValue(), '/shout ');
+    await box().pressSequentially('read @not');
+    await pane(page).getByRole('option', { name: 'note.md' }).waitFor({ timeout: 8000 });
+    await page.keyboard.press('Tab');
+    assert.equal(await box().inputValue(), '/shout read @note.md ');
+    await box().fill('');
+  });
+  await check('attach a file; it is sent and shown', async () => {
+    await pane(page).locator('input[type=file]').setInputFiles({ name: 'plan.txt', mimeType: 'text/plain', buffer: Buffer.from('the plan') });
+    await pane(page).locator('[data-slot=attachment][data-state=done]', { hasText: 'plan.txt' }).waitFor({ timeout: 8000 });
+    await send(page, 'first question');
+    await said(page, 'You said: first question');
+    await mine('first question').locator('[data-slot=attachment]', { hasText: 'plan.txt' }).waitFor();
+  });
+  await check('a message typed while it works is queued; Stop hands it back', async () => {
+    await send(page, 'wait please');
+    await pane(page).getByLabel('Stop').waitFor();
+    await box().fill('queued words');
+    await pane(page).getByLabel('Queue message').click();
+    await pane(page).locator('.queued', { hasText: 'queued words' }).waitFor({ timeout: 8000 });
+    await pane(page).getByLabel('Stop').click();
+    await page.waitForFunction(() => document.querySelector('.chat-pane textarea')?.value === 'queued words', null, { timeout: 8000 });
+    await pane(page).locator('.queued').waitFor({ state: 'detached' });
+    await box().fill('');
+  });
+  await check('thinking, tasks and diffs; context meter', async () => {
+    await send(page, 'think about it');
+    await said(page, 'Thought about it.');
+    await pane(page).locator('.msg-thinking').waitFor();
+    await pane(page).locator('.msg-task').getByRole('button', { name: 'Stop task' }).click();
+    await pane(page).locator('.msg-task', { hasText: 'stopped' }).waitFor({ timeout: 8000 });
+    await send(page, 'edit the note again');
+    await said(page, 'edited');
+    await pane(page).locator('.msg-tool [data-slot=trace-collapsible-trigger]').last().click();
+    await pane(page).locator('.diff', { hasText: '+ new line' }).waitFor();
+    await pane(page).locator('.context-meter', { hasText: '20%' }).click();
+    await dialog(page).locator('.context-use', { hasText: 'Messages' }).waitFor({ timeout: 8000 });
+    await page.screenshot({ path: `${SHOTS}/controls-context.png` });
+    await dialog(page).getByRole('button', { name: 'Compact now' }).click();
+    await pane(page).locator('.msg-note', { hasText: 'Conversation compacted' }).waitFor({ timeout: 8000 });
+  });
+  await check('MCP servers, restart, changes', async () => {
+    await menu('MCP servers');
+    await dialog(page).getByRole('switch', { name: 'Use notes' }).click();
+    await dialog(page).locator('.mcp-server', { hasText: 'disabled' }).waitFor({ timeout: 8000 });
+    await dialog(page).getByRole('button', { name: 'Restart agent' }).click();
+    await pane(page).locator('.msg-note', { hasText: 'Agent restarted' }).waitFor({ timeout: 8000 });
+    await menu('Changes in this folder');
+    await page.locator('.changes', { hasText: /not a git repository|Uncommitted/ }).waitFor({ timeout: 8000 });
+    await page.keyboard.press('Escape');
+    await page.locator('.changes').waitFor({ state: 'detached' });
+  });
+  await check('restore files, edit and resend, fork, side chat', async () => {
+    await mine('edit the note again').getByRole('button', { name: /Restore files/ }).click({ force: true });
+    await dialog(page).getByText('note.md').waitFor({ timeout: 8000 });
+    await dialog(page).getByRole('button', { name: 'Restore files' }).click();
+    await dialog(page).waitFor({ state: 'detached' });
+    const original = page.url();
+    await mine('think about it').getByRole('button', { name: /Edit and resend/ }).click({ force: true });
+    await page.waitForURL((url) => url.href !== original);
+    await page.waitForFunction(() => document.querySelector('.chat-pane textarea')?.value === 'think about it', null, { timeout: 8000 });
+    await said(page, 'You said: first question');
+    assert.equal(await mine('edit the note again').count(), 0);
+    await menu('Side chat');
+    const sheet = page.locator('.side-chat');
+    await sheet.getByRole('textbox', { name: 'Message' }).fill('quick aside');
+    await sheet.getByLabel('Send').click();
+    await sheet.locator('.msg-agent', { hasText: 'You said: quick aside' }).waitFor({ timeout: 8000 });
+    await page.screenshot({ path: `${SHOTS}/controls-side.png` });
+    assert.equal(await side(page).locator('.chat-row', { hasText: 'side chat' }).count(), 0);
+    await page.keyboard.press('Escape');
+    await sheet.waitFor({ state: 'detached' });
+    assert.equal(await mine('quick aside').count(), 0);
+    await page.screenshot({ path: `${SHOTS}/controls.png` });
+  });
   await check('deleting a project keeps its sessions', async () => {
     await project(page, 'a b').getByRole('button', { name: 'Edit a b' }).click();
     await dialog(page).getByRole('button', { name: 'Delete project' }).click();
@@ -155,6 +256,7 @@ try {
     await phone.screenshot({ path: `${SHOTS}/projects-phone.png` });
     await side(phone).locator('.chat-row', { hasText: 'please run the tests' }).locator('.session-open').click();
     await said(phone, 'You chose Blue.');
+    await phone.screenshot({ path: `${SHOTS}/controls-phone.png` });
     await send(phone, 'run once more');
     await pane(phone).getByRole('button', { name: 'Deny' }).waitFor({ timeout: 8000 });
     await phone.screenshot({ path: `${SHOTS}/chat-phone.png` });

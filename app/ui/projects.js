@@ -50,7 +50,8 @@ function ChatRows({ sessions, active, onOpen, onEdit }) {
 const ICONS = { claude: Bot, codex: Code2 };
 
 export function ProjectList({ workspace, terminals, notify, activeChat, activeTerm, folder, onFolder, onStart, onTerminal, onOpenChat, onEditChat, onOpenTerm, onGo, onEditTerm, onEditProject }) {
-  const { projects, sessions, loaded, error } = workspace;
+  const { projects, loaded, error } = workspace;
+  const sessions = workspace.sessions.filter((s) => !s.side); // side chats live in their own sheet
   const [closed, setClosed] = useState([]);
   useEffect(() => { try { setClosed(JSON.parse(localStorage.getItem('homebot-closed-projects') || '[]')); } catch {} }, []);
   const setOpen = (id, open) => setClosed((old) => {

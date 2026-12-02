@@ -175,7 +175,7 @@ export default function Shell({ hostRoot }) {
     window.addEventListener('keydown', onKey, true);
     return () => window.removeEventListener('keydown', onKey, true);
   }, [term, tabs, openSession]);
-  const { notices, dismiss, ...agentList } = useAgents({ sessions, chats: workspace.sessions, loaded: loaded || workspace.loaded, term: term || sid, onOpen: openAgent });
+  const { notices, dismiss, ...agentList } = useAgents({ sessions, chats: workspace.sessions.filter((s) => !s.side), loaded: loaded || workspace.loaded, term: term || sid, onOpen: openAgent });
 
   if (!route) return <div className="h-dvh bg-background"/>;
   const { file } = route;
@@ -277,6 +277,7 @@ export default function Shell({ hostRoot }) {
             : <div className="flex flex-col gap-3 p-4"><Skeleton className="h-10 w-2/3"/><Skeleton className="h-24"/></div>)}
           {(chatSession||past)&&<ChatPane key={sid||past} session={chatSession||null} chatId={past} hostRoot={hostRoot} refresh={workspace.refresh} onReopen={reopen}
             nav={filesShown ? null : navFor}
+            onOpenSession={async(next)=>{await workspace.refresh();openChat(next);}}
             onOpenFile={(rel)=>navigate({file:rel})} onBack={()=>navigate({s:'',chat:'',...(showFiles?{}:{path:currentFolder})})}
             onShowFiles={showFiles?null:()=>navigate({path:(chatSession&&relOf(hostRoot,chatSession.cwd))||''})}/>}
           {term&&<TerminalPane key={term} session={term} data={sessions.find((s)=>s.name===term)||null} refresh={refresh}

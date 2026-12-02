@@ -120,6 +120,8 @@ test('a fork is a new session; editing a message forks just before it and leaves
   const start = await ws.fork(s.id, { before: (await view(chat)).items[0].id });
   assert.equal(start.chat, '', 'nothing before the first message: an empty session');
   assert.equal((await ws.fork(s.id, { side: true })).side, s.id);
+  await ws.fork(s.id, { side: true });
+  assert.equal(ws.view().sessions.filter((x) => x.side === s.id).length, 1, 'one side chat at a time');
   assert.deepEqual(await texts(chat), ['first', 'second']);
 });
 

@@ -111,14 +111,15 @@ export function createWorkspace({ hub, file, seed = '' }) {
       const s = get(id);
       if (!s.chat) throw fail(400, 'There is nothing to fork yet.');
       const chat = await hub.fork(s.chat, before);
+      if (side) for (const old of state.sessions.filter((x) => x.side === s.id)) this.closeSession(old.id); // a page reload can leave one behind
       return add({ provider: s.provider, cwd: s.cwd, project: s.project, mode: s.mode, model: s.model, effort: s.effort, chat,
         name: title(`${s.name} (${side ? 'side chat' : 'fork'})`), named: true, ...(side ? { side: s.id } : {}) });
     },
     closeSession(id) {
-      const s = get(id);
-      state.sessions = state.sessions.filter((x) => x !== s);
+      const gone = [get(id), ...state.sessions.filter((x) => x.side === id)];
+      state.sessions = state.sessions.filter((x) => !gone.includes(x));
       save();
-      if (s.chat) hub.release(s.chat);
+      for (const s of gone) if (s.chat) hub.release(s.chat);
     },
   };
 }

@@ -19,7 +19,7 @@ agents_stop() { [ -f "$STAGE/agents.pid" ] && kill "$(cat "$STAGE/agents.pid")" 
 agents_start() { # stand-in agents: no model, no cost
   agents_stop
   rm -f "$STAGE/workspace.json"
-  AGENTS_FAKE=1 AGENTS_STATE="$STAGE/workspace.json" AGENTS_SEED=/nonexistent nohup node agents/server.js > "$STAGE/agents.log" 2>&1 &
+  AGENTS_FAKE=1 AGENTS_STATE="$STAGE/workspace.json" AGENTS_SEED=/nonexistent AGENTS_UPLOADS="$STAGE/uploads" nohup node agents/server.js > "$STAGE/agents.log" 2>&1 &
   echo $! > "$STAGE/agents.pid"
 }
 engine_stop() { [ -f "$STAGE/engine.pid" ] && kill "$(cat "$STAGE/engine.pid")" 2>/dev/null || true; rm -f "$STAGE/engine.pid"; }
