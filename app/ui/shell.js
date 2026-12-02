@@ -10,14 +10,18 @@ import {
 import Files, { FILE_ICON, parentOf } from './files';
 import TerminalPane from './terminal-pane';
 import { SessionDialog, SessionList, useSessions } from './sessions';
+import { hostPath } from '../../lib/terminal/api';
 
 function LoginStatus() { return <span className="safe-status"><span className="status-pip"/> PRIVATE SESSION</span>; }
 
-const readRoute = () => { const q = new URLSearchParams(location.search); return { path: q.get('path') || '', file: q.get('file') || '', term: q.get('term') || '' }; };
+const readRoute = () => { const q = new URLSearchParams(location.search); return { path: q.get('path'), file: q.get('file') || '', term: q.get('term') || '' }; };
 const toUrl = ({ path, file, term }) => {
-  const q = new URLSearchParams(Object.entries({ path: file ? '' : path, file, term }).filter(([, v]) => v)).toString();
-  return q ? `/?${q}` : '/';
+  const q = new URLSearchParams();
+  if (file) q.set('file', file); else if (path != null && (path || term)) q.set('path', path); // "path=" keeps the library beside a terminal
+  if (term) q.set('term', term);
+  return q.size ? `/?${q}` : '/';
 };
+const clampSplit = (n) => Math.max(25, Math.min(75, n));
 
 export default function Shell({ hostRoot }) {
   const router = useRouter();
@@ -37,29 +41,41 @@ export default function Shell({ hostRoot }) {
   const [recent, setRecent] = useState([]);
   const [toast, setToast] = useState('');
   const [dialog, setDialog] = useState(null);
+  const [split, setSplit] = useState(50);
+  const mainRef = useRef(null);
+  const seen = useRef(new Set());
   const { sessions, loaded, error, refresh } = useSessions();
 
-  // changes keeps what it does not name; a file or folder replaces the terminal, a terminal keeps the place in the library
+  // changes keeps what it does not name, so an open terminal stays while you move around the library, and the reverse
   const navigate = useCallback((changes, { replace = false } = {}) => {
     const next = { ...readRoute(), ...changes };
-    if ('path' in changes || 'file' in changes) { next.path = changes.path || ''; next.file = changes.file || ''; next.term = changes.term || ''; }
+    if ('file' in changes && !('path' in changes)) next.path = null;
+    if ('path' in changes && !('file' in changes)) next.file = '';
     history[replace ? 'replaceState' : 'pushState']({}, '', toUrl(next));
     setRoute(next); setMobileNav(false);
   }, []);
   const openSession = useCallback((name) => navigate({ term: name }), [navigate]);
   const openSearch = () => { setSearchOpen(true); setTimeout(()=>searchRef.current?.focus(),20); };
+  const goHome = () => navigate({ path: '', term: '' });
+  const resize = (percent) => { const next = clampSplit(percent); setSplit(next); try { localStorage.setItem('homebot-split', next); } catch {} };
 
   useEffect(() => {
     try { setTheme(localStorage.getItem('homebot-theme') || 'light'); setRecent(JSON.parse(localStorage.getItem('homebot-recent')||'[]')); } catch {}
+    setSplit(clampSplit(Number(localStorage.getItem('homebot-split')) || 50));
     setRoute(readRoute());
     const onPop = () => setRoute(readRoute());
     const onKey = (event) => {
+      // keys typed into a terminal belong to it; Ctrl+Shift+K is the one that opens search from there
+      if (event.target.closest?.('.xterm')) {
+        if (event.ctrlKey && event.shiftKey && event.key.toLowerCase()==='k') { event.preventDefault(); event.stopPropagation(); openSearch(); }
+        return;
+      }
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase()==='k') { event.preventDefault(); openSearch(); }
       if (event.key==='/' && !['INPUT','TEXTAREA'].includes(document.activeElement?.tagName)) { event.preventDefault(); setSearchOpen(true); searchRef.current?.focus(); }
       if (event.key==='Escape') { setSearchOpen(false); setSearch(''); }
     };
-    window.addEventListener('popstate',onPop); window.addEventListener('keydown',onKey);
-    return ()=>{window.removeEventListener('popstate',onPop);window.removeEventListener('keydown',onKey)};
+    window.addEventListener('popstate',onPop); window.addEventListener('keydown',onKey,true);
+    return ()=>{window.removeEventListener('popstate',onPop);window.removeEventListener('keydown',onKey,true)};
   }, []);
 
   useEffect(()=>{document.documentElement.dataset.theme=theme;try{localStorage.setItem('homebot-theme',theme)}catch{}},[theme]);
@@ -89,14 +105,26 @@ export default function Shell({ hostRoot }) {
     setNavExpanded(old=>({...old,[folderPath]:true}));
   }
 
+  const term = route?.term || '';
+  const gone = useCallback((name) => { showToast(`Session ${name} ended`); navigate({ term: '' }, { replace: true }); }, [navigate, showToast]);
+  // closed from somewhere else: it was in the list and no longer is
+  useEffect(() => {
+    if (!loaded || error) return;
+    const listed = sessions.some((s) => s.name === term);
+    if (term && !listed && seen.current.has(term)) { seen.current.delete(term); gone(term); }
+    sessions.forEach((s) => seen.current.add(s.name));
+  }, [sessions, loaded, error, term, gone]);
+
   if (!route) return <div className="reader-shell"/>;
-  const { path, file, term } = route;
+  const { file } = route;
+  const path = route.path || '';
+  const showFiles = !term || route.path !== null || Boolean(file);
   const currentFolder = file ? parentOf(file) : path;
 
   function renderLibraryEntry(item,depth=0){
     if(item.kind==='folder'){
       const isOpen=Boolean(navExpanded[item.path]);
-      return <div className="library-tree-node" key={item.path}><div className={`library-tree-row ${!term&&(currentFolder===item.path||currentFolder.startsWith(item.path+'/'))?'nav-current':''}`} style={{'--depth':`${depth*12}px`}}><button className="library-entry-button" onClick={()=>navigate({path:item.path})} title={item.path}><Folder size={15}/><span>{item.name}</span></button><button className="tree-expand" onClick={()=>toggleNavFolder(item.path)} title={isOpen?'Collapse folder':'Expand folder'}>{isOpen?<ChevronDown size={13}/>:<ChevronRight size={13}/>}</button></div>{isOpen&&(navChildren[item.path]||[]).map(child=>renderLibraryEntry(child,depth+1))}</div>;
+      return <div className="library-tree-node" key={item.path}><div className={`library-tree-row ${showFiles&&(currentFolder===item.path||currentFolder.startsWith(item.path+'/'))?'nav-current':''}`} style={{'--depth':`${depth*12}px`}}><button className="library-entry-button" onClick={()=>navigate({path:item.path})} title={item.path}><Folder size={15}/><span>{item.name}</span></button><button className="tree-expand" onClick={()=>toggleNavFolder(item.path)} title={isOpen?'Collapse folder':'Expand folder'}>{isOpen?<ChevronDown size={13}/>:<ChevronRight size={13}/>}</button></div>{isOpen&&(navChildren[item.path]||[]).map(child=>renderLibraryEntry(child,depth+1))}</div>;
     }
     const Icon=FILE_ICON[item.kind]||File;
     return <button key={item.path} className={`library-file-link ${file===item.path?'file-link-active':''}`} style={{'--depth':`${depth*12}px`}} onClick={()=>navigate({file:item.path})} title={item.path}><Icon size={14}/><span>{item.name}</span></button>;
@@ -106,7 +134,7 @@ export default function Shell({ hostRoot }) {
   return <div className="reader-shell" data-theme={theme}>
     <header className="topbar">
       <button className="mobile-menu icon-button" aria-label="Toggle navigation" onClick={()=>setMobileNav(!mobileNav)}><Menu size={19}/></button>
-      <button className="brand-lockup" onClick={()=>navigate({path:''})}><span className="brand-mark"><GalleryVerticalEnd size={18}/></span><span className="brand-title">homebot<span>library</span></span></button>
+      <button className="brand-lockup" onClick={goHome}><span className="brand-mark"><GalleryVerticalEnd size={18}/></span><span className="brand-title">homebot<span>library</span></span></button>
       <div className="topbar-divider"/>
       <div className="global-search-wrap">
         <Search size={17}/><input ref={searchRef} value={search} onFocus={()=>setSearchOpen(true)} onChange={e=>{setSearch(e.target.value);setSearchOpen(true)}} placeholder="Search your library…" aria-label="Search your files"/>
@@ -123,7 +151,7 @@ export default function Shell({ hostRoot }) {
     <div className={`app-body ${sidebarOpen?'':'app-body-collapsed'}`}>
       <aside className={`sidebar ${sidebarOpen?'':'sidebar-collapsed'} ${mobileNav?'mobile-open':''}`}>
         <div className="sidebar-topline"><span>YOUR WORKSPACE</span><button className="icon-button sidebar-collapse" onClick={()=>setSidebarOpen(!sidebarOpen)} title={sidebarOpen?'Collapse sidebar':'Expand sidebar'}>{sidebarOpen?<PanelLeftClose size={16}/>:<PanelLeftOpen size={16}/>}</button></div>
-        <button className={`nav-link ${!term&&!path&&!file?'nav-active':''}`} onClick={()=>navigate({path:''})}><Home size={17}/><span>All files</span></button>
+        <button className={`nav-link ${!term&&!path&&!file?'nav-active':''}`} onClick={goHome}><Home size={17}/><span>All files</span></button>
         <button className={`nav-link ${term?'nav-active':''}`} onClick={()=>latestSession?openSession(latestSession.name):setDialog({type:'new'})}><SquareTerminal size={17}/><span>Terminal</span></button>
         <button className="nav-link" onClick={openSearch}><Search size={17}/><span>Search</span><kbd>/</kbd></button>
         <div className="side-section"><div className="section-label"><span>SESSIONS</span><button className="section-add" onClick={()=>setDialog({type:'new'})} aria-label="New session" title="New session"><Plus size={14}/></button></div>
@@ -138,10 +166,18 @@ export default function Shell({ hostRoot }) {
         <div className="sidebar-bottom"><div className="storage-card"><div className="storage-icon"><ShieldCheck size={17}/></div><div><b>Your space is private</b><small>Files stay on this server</small></div><span className="storage-status"/></div><div className="sidebar-version">HOME BOT <span>•</span> PERSONAL LIBRARY</div></div>
       </aside>
 
-      <main className={`main-pane ${term?'has-term':''}`}>
-        {term
-          ?<TerminalPane key={term} session={term} data={sessions.find((s)=>s.name===term)||null} refresh={refresh} onGone={()=>{showToast(`Session ${term} ended`);navigate({term:''},{replace:true})}} toast={showToast}/>
-          :<Files path={path} filePath={file} hidden={hidden} theme={theme} onNavigate={navigate} onToggleHidden={()=>setHidden(h=>!h)} onSearch={openSearch} onOpened={opened} toast={showToast}/>}
+      <main ref={mainRef} className={`main-pane ${term?'has-term':''}`} style={{'--split':`${split}%`}}>
+        {showFiles&&<div className={term?'split-files':'files-only'} key="files">
+          <Files path={path} filePath={file} hidden={hidden} theme={theme} onNavigate={navigate} onToggleHidden={()=>setHidden(h=>!h)} onSearch={openSearch} onOpened={opened} toast={showToast}
+            actions={(folder)=><button className="here-button" onClick={()=>setDialog({type:'new',cwd:hostPath(hostRoot,folder)})} aria-label="Open terminal here"><SquareTerminal size={14}/><span>Open terminal here</span></button>}/>
+        </div>}
+        {term&&showFiles&&<div key="divider" className="split-divider" role="separator" aria-orientation="vertical" aria-label="Resize files and terminal" aria-valuenow={Math.round(split)} aria-valuemin={25} aria-valuemax={75} tabIndex={0}
+          onKeyDown={(e)=>{if(e.key==='ArrowLeft')resize(split-2);if(e.key==='ArrowRight')resize(split+2)}}
+          onPointerDown={(e)=>e.currentTarget.setPointerCapture(e.pointerId)}
+          onPointerMove={(e)=>{if(!e.currentTarget.hasPointerCapture(e.pointerId))return;const box=mainRef.current.getBoundingClientRect();resize((e.clientX-box.left)/box.width*100)}}/>}
+        {term&&<TerminalPane key={term} session={term} data={sessions.find((s)=>s.name===term)||null} refresh={refresh} onGone={()=>gone(term)} toast={showToast}
+          onShowFiles={()=>navigate({term:'',...(showFiles?{}:{path:currentFolder})})}
+          onFullWidth={showFiles?()=>navigate({path:null,file:''}):null}/>}
       </main>
     </div>
     <SessionDialog dialog={dialog} hostRoot={hostRoot} onDone={(result)=>{

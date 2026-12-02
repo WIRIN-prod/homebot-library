@@ -51,3 +51,19 @@
 .dialog-actions .primary{border-color:var(--violet);background:var(--violet);color:#fff}
 .dialog-actions .danger{border-color:#c2554b;background:#c2554b;color:#fff}
 .topline-actions{display:flex;align-items:center;gap:8px;flex:none}
+
+/* open terminal here, and a file beside a terminal */
+.files-only{display:contents}
+.here-button{display:flex;align-items:center;gap:6px;padding:5px 9px;border:1px solid var(--line);border-radius:7px;background:var(--paper);color:var(--ink-soft);font-size:10px;white-space:nowrap}
+.here-button:hover{border-color:var(--violet);color:var(--violet)}
+.split-files{flex:none;width:var(--split,50%);min-width:0;overflow:auto;padding:0 20px}
+.split-files .welcome-hero,.split-files .collection-note{display:none}
+.split-files .section-heading{flex-wrap:wrap;margin-top:18px}
+.split-files .document-paper{padding-left:22px;padding-right:22px}
+.split-files .document-kind{overflow:hidden}
+.split-divider{flex:none;width:6px;cursor:col-resize;touch-action:none;background:var(--line)}
+.split-divider:hover,.split-divider:focus-visible{background:var(--violet);outline:0}
+.term-back{display:none;align-items:center;gap:5px;flex:none;height:32px;padding:0 10px 0 7px;border:1px solid var(--line);border-radius:8px;background:var(--paper);color:var(--ink-soft);font-size:11px}
+.term-full{width:30px;height:30px}
+@media(max-width:999px){.split-files,.split-divider,.term-full{display:none}.term-back{display:flex}}
+@media(max-width:640px){.here-button span{display:none}.term-head{padding:0 8px;gap:7px}.term-head small{display:none}}

@@ -74,6 +74,7 @@ try {
     await page.locator('.xterm-screen').hover();
     for (let i = 0; i < 12; i++) { await page.mouse.wheel(0, -200); await page.waitForTimeout(40); }
     await page.locator('.term-history').waitFor({ timeout: 5000 });
+    await page.waitForTimeout(700); // let the last wheel request land before typing
     assert.doesNotMatch(await screen(), /\b500\b/);
     await page.keyboard.type('x');
     await page.locator('.term-history').waitFor({ state: 'hidden', timeout: 5000 });
@@ -115,6 +116,86 @@ try {
     await side().getByText('Can’t reach the terminal server.').waitFor({ timeout: 8000 });
     stage('engine-start');
     await row('e2e').waitFor({ timeout: 10000 });
+  });
+  const FOLDER = "a b/it's ü";
+  await check('open terminal here starts in that exact folder', async () => {
+    await page.goto(`${BASE}/?path=${encodeURIComponent(FOLDER)}`);
+    await page.getByRole('button', { name: 'Open terminal here' }).click();
+    const dialog = page.locator('dialog[open]');
+    assert.equal(await dialog.getByLabel('Folder').inputValue(), `${DOCS}/${FOLDER}`);
+    await dialog.getByLabel('Name').fill('here');
+    await dialog.getByRole('button', { name: 'Start session' }).click();
+    await page.waitForURL(/term=here/);
+    await page.locator('.xterm').click();
+    await page.waitForTimeout(800);
+    await run('clear; test "$PWD" = "' + DOCS + '/' + FOLDER + '" && echo same-$((1+1))');
+    await shows(/same-2/);
+    await api('/tmux/api/sessions/here', 'DELETE');
+  });
+  const note = `${BASE}/?file=${encodeURIComponent(`${FOLDER}/note.md`)}&term=e2e`;
+  await check('file and terminal side by side, divider remembered', async () => {
+    await page.goto(note);
+    await page.locator('.markdown-body').waitFor();
+    await page.locator('.xterm').waitFor();
+    const width = () => page.locator('.split-files').boundingBox().then((b) => b.width);
+    const before = await width();
+    const divider = page.getByRole('separator', { name: 'Resize files and terminal' });
+    const box = await divider.boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + 200); await page.mouse.down();
+    await page.mouse.move(box.x - 150, box.y + 200, { steps: 6 }); await page.mouse.up();
+    const dragged = await width();
+    assert.ok(dragged < before - 100, `${before} -> ${dragged}`);
+    await divider.focus(); await page.keyboard.press('ArrowRight');
+    assert.ok(await width() > dragged);
+    const kept = await width();
+    await page.reload(); await page.locator('.markdown-body').waitFor();
+    assert.ok(Math.abs(await width() - kept) < 2);
+  });
+  await check('Homebot shortcuts leave terminal keys alone', async () => {
+    await page.locator('.xterm').click();
+    await page.waitForTimeout(500);
+    await run('clear');
+    await page.keyboard.type('echo a/b');
+    await shows(/echo a\/b/);
+    await page.keyboard.press('Control+a'); await page.keyboard.press('Control+k');
+    await page.waitForTimeout(300);
+    assert.equal(await page.locator('.global-search-wrap input').evaluate((i) => i === document.activeElement), false);
+    assert.doesNotMatch(await screen(), /echo a\/b/);
+    await page.keyboard.press('Control+Shift+K');
+    await page.waitForFunction(() => document.activeElement?.closest('.global-search-wrap'));
+    await page.keyboard.press('Escape');
+  });
+  await check('phone: terminal alone, back to files, no sideways scroll', async () => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(note);
+    await page.locator('.xterm').waitFor();
+    assert.equal(await page.locator('.split-files').isVisible(), false);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth) <= 390);
+    await page.getByRole('button', { name: 'Files', exact: true }).click();
+    await page.locator('.markdown-body').waitFor();
+    assert.equal(await page.locator('.xterm').count(), 0);
+    await page.setViewportSize({ width: 1400, height: 860 });
+  });
+  await check('a session closed elsewhere closes its pane and stays closed', async () => {
+    await page.goto(`${BASE}/?term=e2e`);
+    await page.locator('.xterm').waitFor();
+    await page.waitForTimeout(1000);
+    let sockets = 0;
+    const count = () => sockets++;
+    execFileSync('tmux', ['-L', 'tlstage', 'kill-session', '-t', '=e2e']);
+    await page.getByText('Session e2e ended').waitFor({ timeout: 10000 });
+    page.on('websocket', count);
+    await page.waitForTimeout(5000);
+    page.off('websocket', count);
+    assert.equal(sockets, 0);
+    assert.equal(await page.locator('.xterm').count(), 0);
+  });
+  await check('locking the library sends an open terminal to sign-in', async () => {
+    assert.equal(await api('/tmux/api/sessions', 'POST', { name: 'e2e', cwd: DOCS }), 200);
+    await page.goto(`${BASE}/?term=e2e`);
+    await page.locator('.xterm').waitFor();
+    assert.equal(await api('/api/auth/logout', 'POST'), 200);
+    await page.locator('.login-card').waitFor({ timeout: 10000 });
   });
   assert.deepEqual(errors, [], 'page errors');
   console.log('all e2e checks passed');

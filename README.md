@@ -10,8 +10,31 @@ A private, read-only file library for browsing Markdown, code, configuration, te
 - Browse other file types and download them even when the browser cannot render them natively.
 - Copy or download files, switch between light and dark themes, and revisit recently opened files.
 - Sign in with a shared passphrase before the file APIs are available.
-- The source folder is mounted read-only. The app has no file write or delete operations.
+- The source folder is mounted read-only: the file browser cannot write or delete. The terminal can.
 - Paths are checked against the library root, and links through symlinks outside that root are rejected.
+
+## Terminal
+
+Homebot also runs terminals on the server, through a [tmuxlab](https://github.com/WIRIN-prod/tmuxlab) server on the same machine:
+
+- A **Sessions** list in the sidebar: start, rename and close tmux sessions. They keep running when the page is closed.
+- **Open terminal here** on any folder, and a file beside a terminal on screens 1000px and wider. Drag the divider or focus it and use the arrow keys.
+- Drag to select and copy, right-click to paste, wheel or swipe to scroll history. Inside a terminal, Ctrl+K belongs to the shell; Ctrl+Shift+K searches.
+
+**One passphrase opens everything.** Whoever signs in can run commands as the user who runs tmuxlab, not just read the library.
+`DOCS_PASSWORD` must be at least 16 characters for the terminal to work, and sign-in locks after 5 wrong tries.
+Sessions last 14 days and cannot be removed one by one: if a device is lost, change `AUTH_SECRET` in `.env` and restart, which signs everyone out.
+Locking the library in one tab does not cut a terminal already open on another device until that page next checks (within seconds while visible).
+Never expose Homebot to the internet.
+
+Setup: add to `.env`
+
+- `TMUXLAB_KEY`: a device key from tmuxlab, made with `POST /api/devices` using its server token. Revoke it in tmuxlab to cut Homebot off.
+- `HOMEBOT_SITES`: every address you open Homebot by, comma separated, e.g. `https://homebot.local:18443, https://192.0.2.10:18443`.
+
+Caddy uses the host's network so each address gets its own certificate from the same local authority; Homebot itself listens only on `127.0.0.1:13000`.
+
+To go back to the file reader alone: check out the previous commit and run `docker compose up -d --build`.
 
 ## Requirements
 

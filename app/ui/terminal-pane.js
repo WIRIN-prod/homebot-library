@@ -1,9 +1,9 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { SquareTerminal } from 'lucide-react';
+import { ArrowLeft, Maximize2, SquareTerminal } from 'lucide-react';
 
-export default function TerminalPane({ session, window: startWindow, data, refresh, onGone, toast }) {
+export default function TerminalPane({ session, window: startWindow, data, refresh, onGone, toast, onShowFiles, onFullWidth }) {
   const host = useRef(null);
   const engine = useRef(null);
   const view = useRef(null);
@@ -40,8 +40,10 @@ export default function TerminalPane({ session, window: startWindow, data, refre
 
   return <section className="term-pane" aria-label={`Terminal ${session}`}>
     <header className="term-head">
+      <button className="term-back" onClick={onShowFiles}><ArrowLeft size={14}/> Files</button>
       <SquareTerminal size={15}/><b>{session}</b><small>{win ? (win.running ? win.cmd : win.cwd) : ''}</small>
       <span className={`term-conn ${conn}`} role="status">{conn === 'ok' ? 'Connected' : conn === 'wait' ? 'Connecting…' : 'Offline'}</span>
+      {onFullWidth && <button className="icon-button term-full" onClick={onFullWidth} aria-label="Terminal full width" title="Terminal full width"><Maximize2 size={14}/></button>}
     </header>
     <div className="term-body">
       <div className="term-host" ref={host}/>
