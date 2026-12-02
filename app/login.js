@@ -32,7 +32,7 @@ export default function Login() {
         {error&&<div className="form-error">{error}</div>}
         <button className="sign-in-button" type="submit" disabled={busy||!password}>{busy?'Opening your library…':<>Enter library <ArrowRight size={17}/></>}</button>
       </form>
-      <div className="login-foot"><span className="privacy-dot"/> READ-ONLY ACCESS <span className="foot-sep">·</span> LOCAL FILES ONLY</div>
+      <div className="login-foot"><span className="privacy-dot"/> PRIVATE ACCESS <span className="foot-sep">·</span> LOCAL FILES ONLY</div>
     </section>
   </main>;
 }

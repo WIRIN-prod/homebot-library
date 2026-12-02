@@ -1,5 +1,6 @@
 // Browser checks against the staging stack (test/stage.sh up).
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { chromium } from 'playwright-core';
 
 const BASE = 'https://localhost:18444';
@@ -11,6 +12,9 @@ const page = await context.newPage();
 const errors = [];
 page.on('pageerror', (e) => errors.push(e.message));
 
+const stage = (cmd) => execFileSync('test/stage.sh', [cmd]);
+const side = () => page.locator('aside.sidebar');
+const row = (name) => side().locator('.session-row', { hasText: name });
 const check = async (name, fn) => { await fn(); console.log('ok -', name); };
 const api = (path, method = 'GET', body) => page.evaluate(async ([path, method, body]) => {
   const r = await fetch(path, { method, headers: body ? { 'content-type': 'application/json' } : {}, body: body && JSON.stringify(body) });
@@ -74,6 +78,43 @@ try {
     await page.keyboard.type('x');
     await page.locator('.term-history').waitFor({ state: 'hidden', timeout: 5000 });
     await page.keyboard.press('Control+u');
+  });
+  await check('sidebar lists sessions beside files', async () => {
+    await page.goto(BASE);
+    await side().getByRole('button', { name: /All files/ }).waitFor();
+    await side().getByRole('button', { name: 'Terminal', exact: true }).waitFor();
+    await row('e2e').locator('.session-open').click();
+    await page.locator('.xterm').waitFor();
+    assert.equal(new URL(page.url()).searchParams.get('term'), 'e2e');
+    await page.goBack();
+    await page.locator('.file-grid').waitFor();
+  });
+  await check('new, rename and close a session', async () => {
+    await api('/tmux/api/sessions/made', 'DELETE'); await api('/tmux/api/sessions/renamed', 'DELETE');
+    await side().getByRole('button', { name: 'New session' }).click();
+    const dialog = page.locator('dialog[open]');
+    await dialog.getByLabel('Name').fill('made');
+    await dialog.getByRole('button', { name: 'Start session' }).click();
+    await page.waitForURL(/term=made/);
+    await page.locator('.xterm').waitFor();
+    await row('made').getByRole('button', { name: 'Rename made' }).click();
+    await dialog.getByLabel('Name').fill('renamed');
+    await dialog.getByRole('button', { name: 'Rename' }).click();
+    await row('renamed').waitFor();
+    await page.waitForURL(/term=renamed/);
+    await row('renamed').getByRole('button', { name: 'Close renamed' }).click();
+    assert.match(await dialog.innerText(), /will stop/);
+    await dialog.getByRole('button', { name: 'Close session' }).click();
+    await row('renamed').waitFor({ state: 'detached' });
+    assert.equal(new URL(page.url()).searchParams.get('term'), null);
+  });
+  await check('files keep working while the terminal server is down', async () => {
+    stage('engine-stop');
+    await page.goto(BASE);
+    await page.locator('.file-grid').waitFor();
+    await side().getByText('Can’t reach the terminal server.').waitFor({ timeout: 8000 });
+    stage('engine-start');
+    await row('e2e').waitFor({ timeout: 10000 });
   });
   assert.deepEqual(errors, [], 'page errors');
   console.log('all e2e checks passed');
