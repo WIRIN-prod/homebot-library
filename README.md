@@ -20,6 +20,10 @@ Talk to Claude Code and Codex as chats beside your files: live replies, Allow/De
 - **Projects** are folders. Make one from the folder you are browsing, or with **New project** and the folder browser. Opening a project shows its files.
 - **Sessions** (Claude, Codex or terminal) are opened in a project or a folder and stay until you close them. A chat's agent keeps running meanwhile.
 - **History** holds past conversations from both agents; any of them can be reopened as a session.
+- **Composer:** model, effort and permissions (Auto is Claude only; there is no bypass mode), `/` commands, `@` files, attachments, and messages queued while a reply runs. A changed setting applies from the next message.
+- **Chat menu:** context and compact, MCP servers, changes in the folder (git), fork, side chat, and **Restart**, which reloads skills, plugins, MCP servers and settings.
+- **On a message:** copy, edit and resend (in a fork, the original is kept), and for Claude restore the files to before it. Restoring covers Claude's editing tools only, not what a command changed.
+- **Uploads** are written to `~/homebot-uploads` (`AGENTS_UPLOADS` to change), 20 MB a file. Nothing removes them; delete them when you no longer need them.
 - Projects and open sessions are kept in `~/.config/homebot/workspace.json`. On first start, tmuxlab's projects are copied there.
 
 The agents run on the host in a small service (`agents/`), outside Docker, using the sign-ins `claude` and `codex` already have there.
