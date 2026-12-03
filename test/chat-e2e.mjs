@@ -151,9 +151,18 @@ try {
     await usage.locator('.usage-window', { hasText: '5 hours' }).getByText('32% left').waitFor({ timeout: 8000 });
     const week = usage.locator('.usage-window', { hasText: 'Week' });
     await week.getByText('15% left').waitFor();
-    assert.match(await week.innerText(), /resets in (2d 23h|3d 0h)/);
-    const [bar, box] = await Promise.all([usage.boundingBox(), pane(page).boundingBox()]);
-    assert.ok(Math.abs(bar.x - box.x) < 2 && (box.width < 768 ? bar.width > box.width - 2 : bar.width < 220), `${bar.width} of ${box.width}`);
+    assert.match(await week.innerText(), /· (2d 23h|3d 0h)/);
+    assert.match(await week.getAttribute('title'), /^Resets in /);
+    const [card, box] = await Promise.all([usage.boundingBox(), pane(page).boundingBox()]);
+    assert.ok(card.width <= 200 && card.height <= 130 && box.x + box.width - (card.x + card.width) < 24, JSON.stringify({ card, box }));
+    // it floats: the conversation keeps the pane's full width
+    assert.ok((await pane(page).locator('[data-slot=message-scroller-viewport]').boundingBox()).width > box.width - 2);
+    await pane(page).getByRole('button', { name: 'Hide usage' }).click();
+    await usage.waitFor({ state: 'detached' });
+    await page.reload();
+    await pane(page).getByRole('button', { name: 'Show usage' }).click(); // stayed hidden across the reload
+    await usage.locator('.usage-window').first().waitFor();
+    await pane(page).getByRole('button', { name: 'Hide usage' }).click(); // out of the way of the buttons below
   });
   await check('open Codex and a terminal from the project; all stay after a reload', async () => {
     await project(page, 'Notes').getByRole('button', { name: 'New in Notes' }).click();
