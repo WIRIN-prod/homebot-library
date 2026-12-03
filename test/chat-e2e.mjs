@@ -164,6 +164,14 @@ try {
     await usage.locator('.usage-window').first().waitFor();
     await pane(page).getByRole('button', { name: 'Hide usage' }).click(); // out of the way of the buttons below
   });
+  await check('a usage limit: the chat says when it will continue, and does when asked', async () => {
+    await send(page, 'exhaust');
+    const banner = pane(page).locator('.chat-resume');
+    await banner.getByText(/continues by itself in (59m|1h)/).waitFor({ timeout: 8000 });
+    await banner.getByRole('button', { name: 'Continue now' }).click();
+    await said(page, 'You said: The usage limit has reset');
+    await banner.waitFor({ state: 'detached' });
+  });
   await check('open Codex and a terminal from the project; all stay after a reload', async () => {
     await project(page, 'Notes').getByRole('button', { name: 'New in Notes' }).click();
     await pick(page, 'Codex');

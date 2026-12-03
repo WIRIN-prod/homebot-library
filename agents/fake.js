@@ -37,6 +37,12 @@ export function fakeProvider(name) {
       };
       const run = async (text) => {
         if (/wait/.test(text)) return;
+        if (/exhaust/.test(text)) {
+          if (/slowly/.test(text)) await new Promise((r) => setTimeout(r, 250));
+          say('You have hit your session limit.');
+          emit({ type: 'limit', resets: Date.now() + 3_600_000 });
+          return emit({ type: 'state', state: 'idle' });
+        }
         if (/many/.test(text)) {
           const step = (name, summary, status = 'ok') => item({ id: `t${++n}`, kind: 'tool', name, summary, files: [], status, output: `${name} output` });
           step('Read', `${chat.cwd}/README.md`); step('Grep', 'createHub'); step('Bash', 'npm test', 'error'); step('Edit', `${chat.cwd}/src/app.js`);

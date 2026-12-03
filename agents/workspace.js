@@ -9,6 +9,9 @@ const ID_RE = /^[\w.-]{1,64}$/;
 const LABELS = { claude: 'Claude', codex: 'Codex' };
 const title = (s) => s.replace(/\s+/g, ' ').trim().slice(0, 60);
 const project = (p) => ({ id: p.id, label: p.label.trim(), cwd: p.cwd || '' });
+// sent when the limit has reset: the conversation is still there, so it carries on rather than starting over
+export const CONTINUE = 'The usage limit has reset. Continue where you left off. Check what is already done before repeating any step.';
+const TRIES = 10;
 const wellFormed = (p) => p && ID_RE.test(p.id || '') && typeof p.label === 'string' && p.label.trim() && p.label.trim().length <= 40;
 
 function read(file, seed) {
@@ -26,7 +29,7 @@ function read(file, seed) {
   throw new Error(`${file} is damaged. Fix or move it; it will not be overwritten.`);
 }
 
-export function createWorkspace({ hub, file, seed = '' }) {
+export function createWorkspace({ hub, file, seed = '', now = Date.now, every = 30_000 }) {
   const state = read(file, seed);
   const busy = new Set(); // sessions whose first message is on its way
   const save = () => {
@@ -48,13 +51,65 @@ export function createWorkspace({ hub, file, seed = '' }) {
   // the hub keeps these conversations running, and knows them even when they drop off the recent list
   hub.use((key) => { const s = state.sessions.find((x) => x.chat === key); return s && { cwd: s.cwd, title: s.name, created: s.created, mode: s.mode, model: s.model, effort: s.effort }; });
 
+  // ---- carrying on after a usage limit ----
+  const backoff = (tries) => now() + Math.min(3_600_000, 300_000 * 2 ** tries);
+  // when the limits that are used up start again; 0 when none is (or nobody can say)
+  async function fullUntil(provider) {
+    try {
+      const windows = await hub.usage(provider, true);
+      return Math.max(0, ...windows.filter((w) => w.used >= 100 && w.resets > now() && !w.label.includes('·')).map((w) => w.resets));
+    } catch { return 0; }
+  }
+  function schedule(s, at) {
+    if ((s.tries || 0) >= TRIES) {
+      delete s.resume;
+      hub.note(s.chat, 'The usage limit is still in the way after ten tries. Send a message when you want to try again.');
+    } else s.resume = { at };
+    save();
+  }
+  hub.onEnd((chat, limit) => {
+    const s = state.sessions.find((x) => x.chat === chat);
+    if (!s) return;
+    if (!limit) { if (s.tries) { s.tries = 0; save(); } return; }
+    hub.note(chat, 'Usage limit reached. This chat will continue by itself when the limit resets.');
+    const given = limit.resets > now() ? limit.resets + 60_000 : 0; // a minute's grace
+    schedule(s, given || backoff(s.tries || 0));
+    if (!given && s.resume) fullUntil(s.provider).then((until) => { if (until && s.resume) schedule(s, until + 60_000); });
+  });
+  async function carryOn(s, forced) {
+    delete s.resume;
+    busy.add(s.id);
+    try {
+      const until = forced ? 0 : await fullUntil(s.provider);
+      if (!state.sessions.includes(s)) return;
+      if (until) return schedule(s, until + 60_000);
+      s.tries = (s.tries || 0) + 1;
+      save();
+      await hub.send(s.chat, CONTINUE, s.mode);
+    } catch (e) {
+      console.error(e);
+      schedule(s, backoff(s.tries || 0));
+    } finally { busy.delete(s.id); }
+  }
+  const tick = () => Promise.all(state.sessions.filter((s) => s.resume && s.resume.at <= now() && !busy.has(s.id)).map((s) => carryOn(s, false)));
+  if (every) setInterval(tick, every).unref();
+
   const checkMode = (provider, mode) => { if (!modeFits(provider, mode)) throw fail(400, 'Unknown permission setting.'); };
   const checkModel = (model) => { if (model && !MODEL_RE.test(model)) throw fail(400, 'Model names use letters, digits, dots, dashes and colons.'); };
   const checkEffort = (effort) => { if (!EFFORT_RE.test(effort)) throw fail(400, 'Unknown effort level.'); };
 
   return {
+    tick,
+    async resume(id, action) {
+      const s = get(id);
+      if (!s.resume) throw fail(409, 'This chat is not waiting for a limit.');
+      if (action === 'now') return carryOn(s, true);
+      delete s.resume;
+      s.tries = 0;
+      save();
+    },
     view() {
-      return { projects: state.projects, sessions: state.sessions.map((s) => ({ ...s, ...(busy.has(s.id) ? { state: 'working', line: '' } : hub.state(s.chat)) })) };
+      return { projects: state.projects, sessions: state.sessions.map((s) => ({ ...s, ...(busy.has(s.id) ? { state: 'working', line: '' } : hub.state(s.chat)), ...(s.resume ? { line: 'Waiting for the usage limit to reset' } : {}) })) };
     },
     saveProjects(list) {
       if (!Array.isArray(list) || list.length > 200 || !list.every(wellFormed)) throw fail(400, 'Give each project a name of up to 40 characters.');
@@ -94,6 +149,8 @@ export function createWorkspace({ hub, file, seed = '' }) {
       const s = get(id);
       if (busy.has(id)) throw fail(409, 'It is still starting.');
       if (mode && mode !== s.mode) { checkMode(s.provider, mode); s.mode = mode; save(); }
+      // writing yourself takes over from the wait
+      if (s.resume) { delete s.resume; s.tries = 0; save(); }
       const full = files.length ? `${text}\n\nAttached files:\n${files.join('\n')}` : text;
       if (s.chat) { const { queued } = await hub.send(s.chat, full, s.mode, files); return { chat: s.chat, queued }; }
       busy.add(id);
