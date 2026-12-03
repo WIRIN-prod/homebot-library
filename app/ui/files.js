@@ -6,7 +6,7 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeHighlight from 'rehype-highlight';
 import hljs from 'highlight.js';
-import { ArrowDownToLine, Copy, FileCode2, FileImage, File, FileText, Folder, FolderOpen, Search } from 'lucide-react';
+import { ArrowDownToLine, Copy, FileCode2, FileImage, File, FileText, Folder, FolderOpen, Search, X } from 'lucide-react';
 import { Alert, AlertAction, AlertDescription } from '@/components/ui/alert';
 import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from '@/components/ui/breadcrumb';
 import { Button } from '@/components/ui/button';
@@ -149,7 +149,7 @@ async function list(path, hidden) {
 }
 
 // path = the folder to browse; filePath = the file to read, if any
-export default function Files({ path: folderPath, filePath, hidden, theme, onNavigate, onToggleHidden, onSearch, onOpened, toast, actions, nav }) {
+export default function Files({ path: folderPath, filePath, hidden, theme, onNavigate, onToggleHidden, onSearch, onOpened, toast, actions, nav, onClose }) {
   const [view, setView] = useState({ loading: true, entries: [], file: null, error: '' });
   const [sourceMode, setSourceMode] = useState(false);
   const [filter, setFilter] = useState('');
@@ -199,6 +199,7 @@ export default function Files({ path: folderPath, filePath, hidden, theme, onNav
       <div className="flex items-center gap-1">
         {actions?.(path)}
         <Toggle size="sm" pressed={hidden} onPressedChange={onToggleHidden} aria-label="Hidden files" title="Toggle hidden files">.*</Toggle>
+        {onClose && <Button variant="ghost" size="icon-sm" onClick={onClose} aria-label="Close files" title="Close files"><X/></Button>}
       </div>
     </header>
 

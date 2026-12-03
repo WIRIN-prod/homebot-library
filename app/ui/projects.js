@@ -15,7 +15,7 @@ import { ScrollArea } from '@/components/ui/scroll-area';
 import { SidebarGroup, SidebarGroupContent, SidebarGroupLabel, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarMenuSkeleton } from '@/components/ui/sidebar';
 import SessionRow, { WaitingRow } from './session-row';
 import { Problem, ProjectSelect, useLast } from './forms';
-import { agentApi, ago, newProject, PROVIDERS, relOf } from '../../lib/chat';
+import { agentApi, ago, newProject, projectFor, PROVIDERS, relOf } from '../../lib/chat';
 import { hostPath } from '../../lib/terminal/api';
 import { SessionList, terminalState } from './sessions';
 import { wantsHiddenUpdates } from './agents';
@@ -84,60 +84,103 @@ function Group({ label, children, className }) {
   </SidebarGroup>;
 }
 
-// open sessions by what they need from you, then the projects they live in
-export function ChatList({ workspace, terminals, notify, activeChat, activeTerm, folder, onFolder, onStart, onTerminal, onOpenChat, onEditChat, onOpenTerm, onGo, onEditTerm, onEditProject, onAnswer }) {
+// every conversation there has been, so the closed ones can sit under their project
+function useClosed(openChats) {
+  const [chats, setChats] = useState([]);
+  const key = openChats.join(' '); // asked again at once when a session opens or closes
+  useEffect(() => {
+    const load = () => agentApi('chats').then((d) => setChats(d.chats), () => {}); // History says what went wrong
+    load();
+    const timer = setInterval(() => { if (!document.hidden) load(); }, 15000);
+    return () => clearInterval(timer);
+  }, [key]);
+  const open = new Set(openChats);
+  return chats.filter((c) => !open.has(c.id)).sort((a, b) => b.updated - a.updated);
+}
+
+const FEW = 3; // closed ones shown before "more"
+const stored = (key) => { try { return JSON.parse(localStorage.getItem(key)) || {}; } catch { return {}; } };
+
+// sessions under their projects, open and closed; what is waiting for you is on top
+export function ChatList({ workspace, terminals, notify, activeChat, activeTerm, folder, onFolder, onStart, onTerminal, onOpenChat, onReopen, onEditChat, onOpenTerm, onGo, onEditTerm, onEditProject, onAnswer }) {
   const { projects, loaded, error } = workspace;
   const sessions = workspace.sessions.filter((s) => !s.side); // side chats live in their own sheet
-  const [rest, setRest] = useState(false);
+  const closed = useClosed(workspace.sessions.map((s) => s.chat).filter(Boolean));
+  const [folded, setFolded] = useState({}); // what you chose; otherwise a project with something open is open
+  const [all, setAll] = useState({});
+  useEffect(() => { setFolded(stored('homebot-projects-open')); }, []);
+  const setOpen = (id, open) => setFolded((old) => {
+    const next = { ...old, [id]: open };
+    try { localStorage.setItem('homebot-projects-open', JSON.stringify(next)); } catch {}
+    return next;
+  });
   const now = Date.now(); // the list is polled, so this keeps up
-  const groups = { needs: { chats: [], shells: [] }, working: { chats: [], shells: [] }, quiet: { chats: [], shells: [] } };
-  for (const s of sessions) groups[s.state === 'needs' ? 'needs' : s.state === 'working' ? 'working' : 'quiet'].chats.push(s);
-  for (const s of terminals.sessions) groups[terminalState(s).group].shells.push(s);
 
-  const rows = ({ chats, shells }) => <>
-    <ChatRows sessions={chats} active={activeChat} now={now} onOpen={onOpenChat} onEdit={onEditChat}/>
-    <SessionList sessions={shells} active={activeTerm} onOpen={onOpenTerm} onGo={onGo}
-      onRename={(s) => onEditTerm({ type: 'rename', name: s.name, project: s.project })} onClose={(s) => onEditTerm({ type: 'close', name: s.name })}/>
-  </>;
-  const filled = (g) => g.chats.length + g.shells.length > 0;
+  const known = new Set(projects.map((p) => p.id));
+  const home = (id) => (known.has(id) ? id : 'none');
+  const waiting = { chats: sessions.filter((s) => s.state === 'needs'), shells: terminals.sessions.filter((s) => terminalState(s).group === 'needs') };
+  const inside = (id) => ({
+    chats: sessions.filter((s) => s.state !== 'needs' && home(s.project) === id),
+    shells: terminals.sessions.filter((s) => terminalState(s).group !== 'needs' && home(s.project) === id),
+    past: closed.filter((c) => (projectFor(projects, c.cwd)?.id || 'none') === id),
+  });
+  const shells = (list) => <SessionList sessions={list} active={activeTerm} onOpen={onOpenTerm} onGo={onGo}
+    onRename={(s) => onEditTerm({ type: 'rename', name: s.name, project: s.project })} onClose={(s) => onEditTerm({ type: 'close', name: s.name })}/>;
 
-  const open = (p) => sessions.filter((s) => s.project === p.id).length + terminals.sessions.filter((s) => s.project === p.id).length;
-  const used = projects.filter((p) => open(p) || (p.cwd && p.cwd === folder));
-  const unused = projects.filter((p) => !used.includes(p));
-  const row = (p) => <SidebarMenuItem key={p.id} className="project group/row flex items-center gap-1 pr-2" data-project={p.id}>
-    <SidebarMenuButton className="project-name min-w-0 flex-1 rounded-none pl-3.5" isActive={!!p.cwd && folder === p.cwd} onClick={() => p.cwd && onFolder(p.cwd)} title={p.cwd || p.label}><span>{p.label}</span></SidebarMenuButton>
-    {open(p) > 0 && <span className="shrink-0 text-xs text-muted-foreground">{open(p)} open</span>}
-    <DropdownMenu>
-      <DropdownMenuTrigger render={<Button variant="ghost" size="icon-xs"/>} aria-label={`New in ${p.label}`}><Plus/></DropdownMenuTrigger>
-      <DropdownMenuContent className="w-40">
-        <DropdownMenuGroup>
-          {Object.entries(PROVIDERS).map(([key, name]) => { const Icon = AGENT_ICON[key]; return <DropdownMenuItem key={key} onClick={() => onStart(key, p)}><Icon/>{name}</DropdownMenuItem>; })}
-          <DropdownMenuItem onClick={() => onTerminal(p)}><SquareTerminal/>Terminal</DropdownMenuItem>
-        </DropdownMenuGroup>
-      </DropdownMenuContent>
-    </DropdownMenu>
-    <Button variant="ghost" size="icon-xs" onClick={() => onEditProject({ project: p })} aria-label={`Edit ${p.label}`}><MoreHorizontal/></Button>
-  </SidebarMenuItem>;
+  const group = (p) => {
+    const mine = inside(p.id);
+    const empty = !mine.chats.length && !mine.shells.length && !mine.past.length;
+    if (p.id === 'none' && empty) return null;
+    const here = !!p.cwd && p.cwd === folder;
+    const open = folded[p.id] ?? (mine.chats.length + mine.shells.length > 0 || here);
+    const past = all[p.id] ? mine.past.slice(0, 40) : mine.past.slice(0, FEW);
+    return <SidebarMenuItem key={p.id} className="project" data-project={p.id}>
+      <div className="flex items-center gap-1 pr-2">
+        <Button variant="ghost" size="icon-xs" className="ml-1" onClick={() => setOpen(p.id, !open)} aria-expanded={open} aria-label={`${open ? 'Collapse' : 'Expand'} ${p.label}`}><ChevronRight className={cn(open && 'rotate-90')}/></Button>
+        <SidebarMenuButton className="project-name min-w-0 flex-1 rounded-none pl-1 font-semibold" isActive={here} onClick={() => { if (!p.cwd) return setOpen(p.id, !open); setOpen(p.id, true); onFolder(p.cwd); }} title={p.cwd || p.label}><span>{p.label}</span></SidebarMenuButton>
+        {p.id !== 'none' && <>
+          <DropdownMenu>
+            <DropdownMenuTrigger render={<Button variant="ghost" size="icon-xs"/>} aria-label={`New in ${p.label}`}><Plus/></DropdownMenuTrigger>
+            <DropdownMenuContent className="w-40">
+              <DropdownMenuGroup>
+                {Object.entries(PROVIDERS).map(([key, name]) => { const Icon = AGENT_ICON[key]; return <DropdownMenuItem key={key} onClick={() => onStart(key, p)}><Icon/>{name}</DropdownMenuItem>; })}
+                <DropdownMenuItem onClick={() => onTerminal(p)}><SquareTerminal/>Terminal</DropdownMenuItem>
+              </DropdownMenuGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <Button variant="ghost" size="icon-xs" onClick={() => onEditProject({ project: p })} aria-label={`Edit ${p.label}`}><MoreHorizontal/></Button>
+        </>}
+      </div>
+      {open && <SidebarMenu className="pl-3">
+        <ChatRows sessions={mine.chats} active={activeChat} now={now} onOpen={onOpenChat} onEdit={onEditChat}/>
+        {shells(mine.shells)}
+        {past.map((c) => { const Icon = AGENT_ICON[c.provider]; return <SidebarMenuItem key={c.id}>
+          <SidebarMenuButton className="closed-row gap-3 rounded-none pr-3 pl-4 text-muted-foreground" onClick={() => onReopen(c.id)} title={`Open again. ${c.cwd}`}>
+            <Icon className="opacity-60" aria-label={`Closed ${PROVIDERS[c.provider]} session`}/><span className="min-w-0 flex-1 truncate">{c.title}</span><span className="shrink-0 text-xs">{ago(c.updated, now)}</span>
+          </SidebarMenuButton>
+        </SidebarMenuItem>; })}
+        {mine.past.length > FEW && <SidebarMenuItem>
+          <SidebarMenuButton className="more-closed rounded-none pl-4 text-xs text-muted-foreground" aria-expanded={!!all[p.id]} onClick={() => setAll({ ...all, [p.id]: !all[p.id] })}>
+            <span>{all[p.id] ? 'Show fewer' : `${mine.past.length - FEW} more closed`}</span>
+          </SidebarMenuButton>
+        </SidebarMenuItem>}
+        {empty && <li className="px-4 py-1 text-xs text-muted-foreground">No sessions yet.</li>}
+      </SidebarMenu>}
+    </SidebarMenuItem>;
+  };
 
   return <>
     {error && <Alert variant="destructive" className="mx-2.5 w-auto"><AlertDescription>{error}</AlertDescription></Alert>}
     {terminals.error && <Alert role="status" className="mx-2.5 w-auto"><AlertDescription>{terminals.error}</AlertDescription></Alert>}
     {notify.canAllow && <Button variant="secondary" size="sm" className="mx-2.5" onClick={notify.allow}>Also notify me outside this tab</Button>}
     {!loaded && !error && <SidebarMenu><SidebarMenuSkeleton/><SidebarMenuSkeleton/></SidebarMenu>}
-    {filled(groups.needs) && <Group label="Waiting for you" className="gap-2">
-      {groups.needs.chats.map((s) => <Waiting key={s.id} session={s} onOpen={onOpenChat} onEdit={onEditChat} onAnswer={onAnswer}/>)}
-      {rows({ chats: [], shells: groups.needs.shells })}
+    {waiting.chats.length + waiting.shells.length > 0 && <Group label="Waiting for you" className="gap-2">
+      {waiting.chats.map((s) => <Waiting key={s.id} session={s} onOpen={onOpenChat} onEdit={onEditChat} onAnswer={onAnswer}/>)}
+      {shells(waiting.shells)}
     </Group>}
-    {filled(groups.working) && <Group label="Working">{rows(groups.working)}</Group>}
-    {filled(groups.quiet) && <Group label="Quiet">{rows(groups.quiet)}</Group>}
-    <Group label="Projects">
-      {used.map(row)}
-      {rest && unused.map(row)}
-      {unused.length > 0 && <SidebarMenuItem>
-        <SidebarMenuButton className="more-projects rounded-none pl-3.5 text-muted-foreground" aria-expanded={rest} onClick={() => setRest(!rest)}>
-          <span>{unused.length} {used.length ? 'more ' : ''}with nothing open</span><ChevronRight className={cn('ml-auto', rest && 'rotate-90')}/>
-        </SidebarMenuButton>
-      </SidebarMenuItem>}
+    <Group label="Projects" className="gap-1">
+      {projects.map(group)}
+      {group({ id: 'none', label: 'No project', cwd: '' })}
       <SidebarMenuItem><SidebarMenuButton className="rounded-none pl-3.5 text-muted-foreground" onClick={() => onEditProject({ cwd: folder })}><FolderPlus/><span>New project</span></SidebarMenuButton></SidebarMenuItem>
     </Group>
   </>;
