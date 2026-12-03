@@ -17,6 +17,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
   let asks = 0, queued = 0;
   const catalogs = new Map(), usages = new Map();
   let known = () => undefined; // set by the workspace: the conversations that are open sessions
+  let ended = () => {}; // told how each reply ended: refused for the usage limit, or not
   const split = (key) => { const at = key.indexOf(':'); return [providers[key.slice(0, at)], key.slice(at + 1), key.slice(0, at)]; };
   const tell = (key, event) => { if (key) for (const fn of watchers.get(key) || []) fn(event); };
   const snapshot = (items, chat) => ({ type: 'snapshot', items: items.slice(-KEEP), queue: chat?.queue || [], asks: chat ? [...chat.asks.values()].map((a) => a.ask) : [], state: chat?.working ? 'working' : 'idle', mode: chat?.mode || 'ask' });
@@ -85,6 +86,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
           identified?.(chat.key);
           return;
         }
+        if (event.type === 'limit') { chat.limit = { resets: event.resets }; return; }
         if (event.type === 'item') chat.items.set(event.item.id, { ...event.item });
         if (event.type === 'delta') { const it = chat.items.get(event.id); if (!it) return; it.text += event.text; }
         if (event.type === 'state') {
@@ -92,7 +94,11 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
           chat.working = event.state === 'working';
           if (finished) {
             settle(chat); askList(chat);
-            if (chat.queue.length) { chat.working = true; chat.updated = Date.now(); setImmediate(() => { chat.working = false; next(chat); }); return; }
+            const limit = chat.limit;
+            chat.limit = null;
+            ended(chat.key, limit);
+            // what is queued would only be refused too: it waits and follows the next reply
+            if (chat.queue.length && !limit) { chat.working = true; chat.updated = Date.now(); setImmediate(() => { chat.working = false; next(chat); }); return; }
             if (!watchers.get(chat.key)?.size) done.add(chat.key);
             rest(chat);
           }
@@ -161,6 +167,8 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
     providers: Object.keys(providers),
     info,
     use(lookup) { known = lookup; },
+    onEnd(fn) { ended = fn; },
+    note(key, text) { const chat = live.get(key); if (chat) note(chat, text); },
     state(key) {
       const chat = live.get(key);
       if (!chat) return { state: done.has(key) ? 'done' : 'idle', line: '' };
@@ -263,9 +271,9 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       return made ? `${name}:${made}` : '';
     },
     // asked at most once a minute, however many screens are open
-    usage(provider) {
+    usage(provider, fresh = false) {
       if (!providers[provider]) throw fail(400, 'Unknown agent.');
-      const hit = usages.get(provider);
+      const hit = !fresh && usages.get(provider);
       if (hit && Date.now() - hit.at < 60_000) return hit.value;
       const value = providers[provider].usage().catch((e) => { usages.delete(provider); throw fail(502, e.message); });
       usages.set(provider, { at: Date.now(), value });

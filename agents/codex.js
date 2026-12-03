@@ -120,6 +120,7 @@ export function codexProvider(server = rpc()) {
           if (method === 'thread/tokenUsage/updated') usage = p.tokenUsage;
           if (method === 'turn/completed') {
             if (p.turn.status === 'interrupted') emit({ type: 'item', item: { id: `n:${p.turn.id}`, kind: 'note', text: 'Stopped' } });
+            if (p.turn.status === 'failed' && /^(usageLimitExceeded|rateLimitExceeded)$/.test(p.turn.error?.codexErrorInfo)) emit({ type: 'limit', resets: null });
             if (p.turn.status === 'failed') emit({ type: 'item', item: { id: `n:${p.turn.id}`, kind: 'note', text: p.turn.error?.message || trouble || 'Codex could not finish.' } });
             emit({ type: 'state', state: 'idle' });
           }

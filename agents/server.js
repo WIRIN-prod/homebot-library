@@ -58,11 +58,16 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS }) {
       if (b.chat && !/^(claude|codex):[\w-]{1,100}$/.test(b.chat)) throw fail(400, 'Bad request.');
       return send(res, 200, { session: b.chat ? await workspace.reopen(b.chat) : workspace.createSession(b) });
     }
-    const session = url.pathname.match(/^\/api\/sessions\/(s_\w{1,40})(?:\/(send|close|fork))?$/);
+    const session = url.pathname.match(/^\/api\/sessions\/(s_\w{1,40})(?:\/(send|close|fork|resume))?$/);
     if (session && post) {
       const [, id, action] = session;
       const b = await body(req);
       if (action === 'send') return send(res, 200, await workspace.send(id, { text: message(b.text), mode: mode(b.mode), files: uploaded(uploads, b.files) }));
+      if (action === 'resume') {
+        if (!['now', 'cancel'].includes(b.action)) throw fail(400, 'Bad request.');
+        await workspace.resume(id, b.action);
+        return send(res, 200, {});
+      }
       if (action === 'fork') return send(res, 200, { session: await workspace.fork(id, { before: b.before && String(b.before), side: !!b.side }) });
       if (action === 'close') { workspace.closeSession(id); return send(res, 200, {}); }
       return send(res, 200, { session: workspace.updateSession(id, b) });

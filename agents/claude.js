@@ -181,12 +181,21 @@ export function claudeProvider(sdk) {
         permissionMode: PERMISSION[mode], includePartialMessages: true, canUseTool, enableFileCheckpointing: true,
         extraArgs: { 'thinking-display': 'summarized' }, ...(uploads ? { additionalDirectories: [uploads] } : {}) } });
       const read = claudeReader(emit);
+      // was this turn refused because the plan's limit is used up?
+      let refused = null, limited = false;
       (async () => {
         try {
           for await (const m of q) {
+            if (m.type === 'rate_limit_event') { refused = m.rate_limit_info.status === 'rejected' ? m.rate_limit_info : null; continue; }
+            if (m.type === 'assistant' && m.error === 'rate_limit' && !m.parent_tool_use_id) limited = true;
             if (m.type === 'system' && m.subtype === 'init') emit({ type: 'id', id: m.session_id });
             else if (m.type === 'result') {
               if (m.is_error && m.subtype !== 'error_during_execution') emit({ type: 'item', item: { id: `r:${m.uuid}`, kind: 'note', text: clip(m.result || m.subtype, 500) } });
+              if (m.is_error && (refused || limited || /hit your .{0,30}limit|usage limit reached/i.test(m.result || ''))) {
+                const at = refused?.resetsAt;
+                emit({ type: 'limit', resets: at ? (at < 1e12 ? at * 1000 : at) : null });
+              }
+              refused = null; limited = false;
               emit({ type: 'state', state: 'idle' });
             } else {
               // it can start replying by itself, when a background task finishes

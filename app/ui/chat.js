@@ -27,7 +27,7 @@ import { ChangesSheet, ChatMenu, ContextDialog, McpDialog, RestoreDialog } from 
 import { Steps, Thinking, Tool } from './steps';
 import FileDrawer from './file-drawer';
 import UsageBar from './usage';
-import { agentApi, applyEvent, eventsUrl, fileName, libraryPath, linkPaths, linkTarget, PROVIDERS, splitAttached, shortened, stepSummary, transcript } from '../../lib/chat';
+import { agentApi, applyEvent, eventsUrl, fileName, libraryPath, linkPaths, linkTarget, PROVIDERS, resetsIn, splitAttached, shortened, stepSummary, transcript } from '../../lib/chat';
 
 const AGENTS = { claude: [Bot, 'text-claude'], codex: [Code2, 'text-codex'] };
 // sending always takes you to the bottom, wherever you were reading
@@ -221,6 +221,7 @@ export default function ChatPane({ session, chatId, past, hostRoot, home, onBack
     if (await act(`chats/${id}/restart`, {})) setCatalogRound((n) => n + 1);
     setRestarting(false);
   }
+  const resume = async (action) => { if (await act(`sessions/${session.id}/resume`, { action })) refresh(); };
   const showThinking = (on) => { setThinking(on); try { localStorage.setItem('homebot-thinking', on ? 'on' : 'off'); } catch {} };
   const editable = session && !side && !working;
 
@@ -274,6 +275,13 @@ export default function ChatPane({ session, chatId, past, hostRoot, home, onBack
     </div>
     <div className="mx-auto flex w-full max-w-[calc(50%+24rem)] shrink-0 flex-col gap-2 p-3 pt-0">
       {view?.asks.map((ask) => <Ask key={ask.id} ask={ask} onAnswer={(reply) => act(`chats/${id}/answer`, { askId: ask.id, ...reply })}/>)}
+      {session?.resume && <Alert className="chat-resume flex flex-wrap items-center gap-2">
+        <AlertDescription className="min-w-48 flex-1">Usage limit reached. This chat continues by itself in {resetsIn(session.resume.at, Date.now())}, at {new Date(session.resume.at).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' })}.</AlertDescription>
+        <div className="flex gap-2">
+          <Button size="sm" onClick={() => resume('now')}>Continue now</Button>
+          <Button size="sm" variant="outline" onClick={() => resume('cancel')}>Don’t continue</Button>
+        </div>
+      </Alert>}
       {error && <Alert variant="destructive" className="chat-error"><AlertDescription>{error}</AlertDescription></Alert>}
       {view?.queue?.map((q) => <div key={q.id} className="queued flex items-center gap-2 rounded-lg border border-dashed px-3 py-1 text-sm">
         <span className="shrink-0 text-xs text-muted-foreground">Next</span><span className="min-w-0 flex-1 truncate">{splitAttached(q.text).text}</span>
