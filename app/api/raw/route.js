@@ -48,7 +48,8 @@ export async function GET(request) {
       'x-content-type-options': 'nosniff',
     };
     if (status === 206) headers['content-range'] = `bytes ${start}-${end}/${stat.size}`;
-    if (!inlineExtensions.has(extension)) headers['content-disposition'] = `attachment; filename*=UTF-8''${encodeURIComponent(path.basename(target))}`;
+    const download = new URL(request.url).searchParams.has('download');
+    if (download || !inlineExtensions.has(extension)) headers['content-disposition'] = `attachment; filename*=UTF-8''${encodeURIComponent(path.basename(target))}`;
     Object.assign(headers, sandboxHeaders(extension));
     const stream = createReadStream(target, { start, end });
     return new NextResponse(Readable.toWeb(stream), { status, headers });

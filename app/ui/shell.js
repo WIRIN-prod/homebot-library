@@ -20,6 +20,7 @@ import TerminalPane from './terminal-pane';
 import { SessionDialog, useSessions } from './sessions';
 import { hostPath } from '../../lib/terminal/api';
 import { Notices, useAgents } from './agents';
+import AppMenu from './app-menu';
 import { addTab, closeTab } from '../../lib/terminal/tabs';
 import ChatPane from './chat';
 import { ChatDialog, PastChats, ProjectDialog, ProjectList, useWorkspace } from './projects';
@@ -255,6 +256,7 @@ export default function Shell({ hostRoot }) {
       </SidebarContent>
       <SidebarFooter>
         <SidebarMenu>
+          <AppMenu/>
           <SidebarMenuItem><SidebarMenuButton onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>{theme === 'dark' ? <Sun/> : <Moon/>}<span>{theme === 'dark' ? 'Light theme' : 'Dark theme'}</span></SidebarMenuButton></SidebarMenuItem>
           <SidebarMenuItem><SidebarMenuButton onClick={logout}><LogOut/><span>Lock library</span></SidebarMenuButton></SidebarMenuItem>
         </SidebarMenu>

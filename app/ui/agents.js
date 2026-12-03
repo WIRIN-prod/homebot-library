@@ -8,8 +8,14 @@ import { Button } from '@/components/ui/button';
 import StatusDot from './status-dot';
 import { agentNews, listAgents } from '../../lib/terminal/agents';
 import { agentsOf } from '../../lib/chat';
+import { native } from '../../lib/app';
 
-const permission = () => (typeof window.Notification === 'undefined' ? 'unsupported' : window.Notification.permission);
+// the Android app has no Notification API; it shows them itself
+const permission = () => {
+  const app = native();
+  if (app) return app.canNotify() ? 'granted' : 'default';
+  return typeof window.Notification === 'undefined' ? 'unsupported' : window.Notification.permission;
+};
 const headline = (n) => `${n.agent} ${n.label || n.session} ${n.kind === 'blocked' ? 'needs you' : 'finished'}`;
 export const wantsHiddenUpdates = () => { try { return localStorage.getItem('homebot-notify') !== 'off' && permission() === 'granted'; } catch { return false; } };
 
@@ -28,6 +34,8 @@ function beep(kind) {
 
 async function tellSystem(n, open) {
   if (permission() !== 'granted' || (!document.hidden && document.hasFocus())) return;
+  const app = native();
+  if (app) return app.notify(headline(n), n.line.slice(0, 140), n.key);
   const options = { body: n.line.slice(0, 140), tag: n.key, data: { key: n.key, session: n.session } };
   const worker = await navigator.serviceWorker?.getRegistration().catch(() => null);
   if (worker) return worker.showNotification(headline(n), options).catch(() => {});
@@ -47,7 +55,9 @@ export function useAgents({ sessions, chats, loaded, term, onOpen }) {
   latest.current = { agents, term, on, onOpen };
   const dismiss = useCallback((id) => setNotices((old) => old.filter((n) => n.id !== id)), []);
   const allow = useCallback(async () => {
-    if (permission() === 'default') await window.Notification.requestPermission();
+    const app = native();
+    if (app) app.askNotify(); // the answer arrives as a homebot-permission event
+    else if (permission() === 'default') await window.Notification.requestPermission();
     setAsked(permission());
   }, []);
   const toggle = () => {
@@ -65,10 +75,12 @@ export function useAgents({ sessions, chats, loaded, term, onOpen }) {
       const agent = latest.current.agents.find((a) => a.key === e.data.key);
       if (agent) latest.current.onOpen(agent);
     };
+    const answered = () => setAsked(permission());
+    window.addEventListener('homebot-permission', answered);
     navigator.serviceWorker?.addEventListener('message', tapped);
-    return () => navigator.serviceWorker?.removeEventListener('message', tapped);
+    return () => { window.removeEventListener('homebot-permission', answered); navigator.serviceWorker?.removeEventListener('message', tapped); };
   }, []);
-  useEffect(() => { if (asked === 'granted') navigator.serviceWorker?.register('/sw.js').catch(() => {}); }, [asked]);
+  useEffect(() => { if (asked === 'granted' && !native()) navigator.serviceWorker?.register('/sw.js').catch(() => {}); }, [asked]);
 
   useEffect(() => {
     if (!loaded) return;

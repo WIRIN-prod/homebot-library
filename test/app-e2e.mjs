@@ -1,0 +1,94 @@
+// The web side of the Android app, against the staging stack: a stand-in for the native bridge.
+//   APK_DIR=<folder with homebot.apk and homebot.version> test/stage.sh up
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { chromium } from 'playwright-core';
+
+const BASE = 'https://localhost:18444';
+const DOCS = `${process.env.STAGE_DIR || '/tmp/homebot-stage'}/docs`;
+const asset = (name) => readFileSync(new URL(`../android/app/src/main/assets/${name}`, import.meta.url), 'utf8').trim();
+const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH });
+const errors = [];
+const check = async (name, fn) => { await fn(); console.log('ok -', name); };
+
+async function open(app) {
+  const context = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1400, height: 860 } });
+  if (app) await context.addInitScript((version) => {
+    const told = (window.told = { notices: [], asked: 0, volume: null, allowed: false });
+    window.HomebotNative = {
+      version: () => version, canNotify: () => told.allowed,
+      askNotify: () => { told.asked++; told.allowed = true; window.dispatchEvent(new Event('homebot-permission')); },
+      notify: (title, body, tag) => told.notices.push({ title, body, tag }),
+      setVolumeScroll: (on) => { told.volume = on; },
+    };
+  }, app);
+  const page = await context.newPage();
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto(BASE);
+  return page;
+}
+const signIn = async (page) => {
+  await page.locator('#password').fill('stage-passphrase-0123');
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await page.locator('.file-grid').waitFor({ timeout: 15000 });
+};
+const side = (page) => page.locator('[data-sidebar="sidebar"]');
+const status = (page, url) => page.evaluate((u) => fetch(u).then((r) => r.status), url);
+
+try {
+  const web = await open();
+  await check('signed out: the app cannot be downloaded or asked about', async () => {
+    assert.equal(await status(web, '/api/app'), 401);
+    assert.equal(await status(web, '/api/app?file=1'), 401);
+  });
+  await signIn(web);
+  await check('in a browser: the menu downloads the APK', async () => {
+    const [download] = await Promise.all([web.waitForEvent('download'), side(web).getByRole('link', { name: 'Get the Android app' }).click()]);
+    assert.equal(download.suggestedFilename(), 'homebot.apk');
+    assert.equal(await side(web).getByText('Volume keys scroll').count(), 0);
+  });
+  await check('a downloaded note keeps its name and comes from the server', async () => {
+    await web.goto(`${BASE}/?file=README.md`);
+    const [download] = await Promise.all([web.waitForEvent('download'), web.getByRole('button', { name: 'Download this file' }).click()]);
+    assert.equal(download.suggestedFilename(), 'README.md');
+    assert.match(download.url(), /\/api\/raw\?path=README\.md&download=1$/);
+  });
+
+  const old = await open('0.9.0');
+  await signIn(old);
+  await check('an older app is offered the update', async () => {
+    await side(old).getByRole('link', { name: /^Update app to / }).waitFor();
+  });
+  await check('volume keys can be turned off and stay off', async () => {
+    assert.equal(await old.evaluate(() => window.told.volume), true);
+    await side(old).getByRole('button', { name: 'Volume keys scroll: on' }).click();
+    assert.equal(await old.evaluate(() => window.told.volume), false);
+    await old.reload();
+    await side(old).getByRole('button', { name: 'Volume keys scroll: off' }).waitFor();
+    assert.equal(await old.evaluate(() => window.told.volume), false);
+  });
+  await check('the back button closes what is open, and otherwise leaves it to history', async () => {
+    assert.equal(await old.evaluate(asset('back.js')), false);
+    await old.keyboard.press('/');
+    await old.locator('[role=dialog]').waitFor();
+    assert.equal(await old.evaluate(asset('back.js')), true);
+    await old.locator('[role=dialog]').waitFor({ state: 'detached' });
+  });
+  await check('a finished agent is told to the phone, once allowed', async () => {
+    await side(old).getByRole('button', { name: 'Also notify me outside this tab' }).click();
+    assert.equal(await old.evaluate(() => window.told.asked), 1);
+    const id = await old.evaluate((cwd) => fetch('/agents/api/sessions', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ provider: 'claude', cwd }) }).then((r) => r.json()).then((r) => r.session.id), DOCS);
+    await old.goto(`${BASE}/?s=${id}`);
+    await old.evaluate(() => { window.told.allowed = true; Object.defineProperty(document, 'hidden', { get: () => true }); });
+    const pane = old.locator('.chat-pane');
+    await pane.getByRole('textbox', { name: 'Message' }).fill('edit the note');
+    await pane.getByLabel('Send', { exact: true }).click();
+    await old.waitForFunction(() => window.told.notices.length > 0, null, { timeout: 15000 });
+    const [notice] = await old.evaluate(() => window.told.notices);
+    assert.match(notice.title, /needs you|finished/);
+    assert.ok(notice.tag);
+  });
+  assert.deepEqual(errors, []);
+} finally {
+  await browser.close();
+}

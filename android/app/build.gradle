@@ -1,0 +1,23 @@
+plugins { id 'com.android.application' }
+
+android {
+    namespace 'com.homebot.app'
+    compileSdk 35
+    defaultConfig {
+        applicationId 'com.homebot.app' // not tmuxlab's id: the two install side by side
+        minSdk 29 // Android 10: saving to Downloads needs no permission
+        targetSdk 35
+        versionCode 10000 // major * 10000 + minor * 100 + patch; raise both for every build you hand out
+        versionName '1.0.0'
+    }
+    signingConfigs {
+        release {
+            storeFile file('/keys/homebot.jks')
+            storePassword System.getenv('KEY_PASSWORD')
+            keyAlias 'homebot'
+            keyPassword System.getenv('KEY_PASSWORD')
+        }
+    }
+    buildTypes { release { signingConfig signingConfigs.release } }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+}

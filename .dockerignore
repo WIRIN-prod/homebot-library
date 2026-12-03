@@ -6,3 +6,5 @@ data
 *.log
 README.md
 agents
+dist/
+android
