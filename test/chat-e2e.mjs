@@ -93,6 +93,23 @@ try {
     await pane(page).locator('.msg-note', { hasText: 'Stopped' }).waitFor({ timeout: 8000 });
     await pane(page).getByLabel('Send', { exact: true }).waitFor();
   });
+  await check('a new message is added at the bottom, even if you had scrolled up', async () => {
+    const view = pane(page).locator('[data-slot=message-scroller-viewport]');
+    const fromEnd = () => view.evaluate((v) => Math.round(v.scrollHeight - v.scrollTop - v.clientHeight));
+    const gapBelow = async (text) => {
+      const [frame, bubble] = await Promise.all([view.boundingBox(), pane(page).locator('.msg-user', { hasText: text }).last().boundingBox()]);
+      return Math.round(frame.y + frame.height - bubble.y - bubble.height);
+    };
+    for (let n = 1; n <= 6; n++) { await send(page, `filler ${n}\nline\nline\nline`); await said(page, `You said: filler ${n}`); }
+    await view.evaluate((v) => { v.scrollTop = 0; v.dispatchEvent(new WheelEvent('wheel', { deltaY: -500, bubbles: true })); });
+    await page.waitForTimeout(500);
+    await send(page, 'newest wait');
+    await pane(page).locator('.msg-user', { hasText: 'newest wait' }).waitFor();
+    await page.waitForTimeout(1500);
+    const below = await gapBelow('newest wait'), end = await fromEnd();
+    assert.ok(end < 40 && below < 160, `${end}px short of the end, ${below}px under the new message`);
+    await pane(page).getByLabel('Stop', { exact: true }).click();
+  });
   await check('agent text cannot run script or load things; its files open beside the chat', async () => {
     await send(page, 'edit the note');
     await said(page, 'edited');
