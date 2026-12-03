@@ -16,7 +16,7 @@ import { FieldGroup, FieldLegend, FieldSet } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Marker, MarkerContent, MarkerIcon } from '@/components/ui/marker';
 import { Message, MessageContent } from '@/components/ui/message';
-import { MessageScroller, MessageScrollerButton, MessageScrollerContent, MessageScrollerItem, MessageScrollerProvider, MessageScrollerViewport } from '@/components/ui/message-scroller';
+import { MessageScroller, MessageScrollerButton, MessageScrollerContent, MessageScrollerItem, MessageScrollerProvider, MessageScrollerViewport, useMessageScroller } from '@/components/ui/message-scroller';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Spinner } from '@/components/ui/spinner';
@@ -28,6 +28,12 @@ import { Steps, Thinking, Tool } from './steps';
 import { agentApi, applyEvent, eventsUrl, fileName, libraryPath, linkTarget, PROVIDERS, splitAttached, shortened, stepSummary, transcript } from '../../lib/chat';
 
 const AGENTS = { claude: [Bot, 'text-claude'], codex: [Code2, 'text-codex'] };
+// sending always takes you to the bottom, wherever you were reading
+function Follow({ when }) {
+  const { scrollToEnd } = useMessageScroller();
+  useEffect(() => { if (when) scrollToEnd(); }, [when, scrollToEnd]);
+  return null;
+}
 const STARTERS = ['Explain how this project is laid out', 'What changed since the last commit?', 'Look for bugs in this folder', 'Run the tests and fix what fails'];
 
 // a code block with its language and a copy button
@@ -126,6 +132,7 @@ export default function ChatPane({ session, chatId, past, hostRoot, onOpenFile, 
   const [error, setError] = useState('');
   const [offline, setOffline] = useState(false);
   const [sending, setSending] = useState('');
+  const [sent, setSent] = useState(0); // counts your messages from this screen
   const [catalog, setCatalog] = useState(null);
   const [catalogRound, setCatalogRound] = useState(0);
   const [panel, setPanel] = useState('');
@@ -179,6 +186,7 @@ export default function ChatPane({ session, chatId, past, hostRoot, onOpenFile, 
   async function send({ text, files }) {
     const shown = files.length ? `${text}\n\nAttached files:\n${files.join('\n')}` : text;
     if (!working) setSending(shown);
+    setSent((n) => n + 1);
     const sent = await act(`sessions/${session.id}/send`, { text, files });
     if (!sent) { setSending(''); return false; }
     setStarted(sent.chat);
@@ -236,7 +244,8 @@ export default function ChatPane({ session, chatId, past, hostRoot, onOpenFile, 
       {session && <ChatMenu provider={provider} started={!!id} thinking={thinking} onThinking={showThinking} onOpen={setPanel} onFork={() => fork()} onSide={openSide} onRestart={restart}/>}
     </header>}
     {offline && <Marker variant="separator" className="px-4 py-1" role="status"><MarkerContent>Reconnecting…</MarkerContent></Marker>}
-    <MessageScrollerProvider autoScroll>
+    <MessageScrollerProvider autoScroll defaultScrollPosition="end">
+      <Follow when={sent}/>
       <MessageScroller className="min-h-0 flex-1">
         <MessageScrollerViewport>
           <MessageScrollerContent className="mx-auto w-full max-w-[calc(50%+24rem)] p-4">
@@ -245,7 +254,7 @@ export default function ChatPane({ session, chatId, past, hostRoot, onOpenFile, 
               <EmptyHeader><EmptyMedia variant="icon"><AgentIcon className={agentTone}/></EmptyMedia><EmptyTitle className="wrap-anywhere">{PROVIDERS[provider]} is ready in <span className="font-mono text-link">{libraryPath(hostRoot, cwd) || cwd}</span></EmptyTitle></EmptyHeader>
               {session && !side && <EmptyContent className="gap-1.5">{STARTERS.map((text) => <Button key={text} variant="outline" size="sm" className="starter h-auto w-full justify-start py-2 text-left font-mono text-xs whitespace-normal" onClick={() => setRestore({ messages: [text] })}><span className="text-link" aria-hidden="true">❯</span>{text}</Button>)}</EmptyContent>}
             </Empty>}
-            {rows.map((row, at) => <MessageScrollerItem key={row.id} messageId={row.id} scrollAnchor={row.user}>
+            {rows.map((row, at) => <MessageScrollerItem key={row.id} messageId={row.id}>
               {row.reply && <div className={`msg-who mb-2 flex items-center gap-1.5 font-mono text-xs font-semibold ${agentTone}`}><AgentIcon className="size-3.5" aria-hidden="true"/>{PROVIDERS[provider]}</div>}
               {row.steps ? <Steps items={row.steps} live={working && at === rows.length - 1} summary={stepSummary(row.steps)}>{row.steps.map((item) => <div key={item.id}>{draw(item)}</div>)}</Steps> : draw(row.item)}
             </MessageScrollerItem>)}
