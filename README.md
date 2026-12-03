@@ -43,6 +43,14 @@ systemctl --user daemon-reload && systemctl --user enable --now homebot-agents
 - Close a conversation in the terminal before continuing it in a chat.
 - Claude: SDK use with a Claude plan signed in on your own machine is billed as Anthropic's help pages describe, and that can change. Do not offer your plan to other people; anyone else running this should use their own sign-in or API key, within Anthropic's terms.
 
+### Subagents and the session panel
+
+A subagent appears as a card with its type, task, tool count, time and current activity; open it to see its instructions, steps and answer, or stop it while it runs. The panel button in a chat's header shows tasks, the plan, uncommitted changes and context use beside the chat (a sheet on a phone).
+
+### Customize: MCP servers, skills, plugins
+
+**Customize** in the sidebar lists and changes what Claude and Codex can use. It runs `claude mcp`, `claude plugin` and `codex mcp`, so the app and a terminal share one set of settings. Variable values, header values and address paths are never sent to the browser. Open chats restart on the same conversation at their next message when MCP or plugin settings have changed (not while a background task runs). Note that `claude mcp add` without `-s user` applies only to the folder you run it in. Adding a server or installing a plugin runs code on this machine, with your rights. Browser sign-ins (OAuth) are still done in a terminal.
+
 ## Terminal
 
 Homebot also runs terminals on the server, through a [tmuxlab](https://github.com/WIRIN-prod/tmuxlab) server on the same machine:

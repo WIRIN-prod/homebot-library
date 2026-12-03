@@ -1,3 +1,40 @@
+import fs from 'node:fs';
+import path from 'node:path';
+
+// the `claude` and `codex` settings commands, against a pretend home
+export function fakeRun(home) {
+  const codex = [];
+  let plugins = [{ id: 'sample@market', version: '1.0.0', scope: 'user', enabled: true }];
+  const file = path.join(home, '.claude.json');
+  const read = () => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return { mcpServers: {} }; } };
+  const write = (data) => { fs.mkdirSync(home, { recursive: true }); fs.writeFileSync(file, JSON.stringify(data)); };
+  return async (cmd, [area, action, ...rest], { cwd } = {}) => {
+    if (cmd === 'codex') {
+      if (action === 'list') return JSON.stringify(codex);
+      if (action === 'add' && codex.some((s) => s.name === rest[0])) codex.splice(codex.findIndex((s) => s.name === rest[0]), 1);
+      if (action === 'add') codex.push({ name: rest[0], transport: rest.includes('--url') ? { type: 'streamable_http', url: rest.at(-1) } : { type: 'stdio', command: rest[rest.indexOf('--') + 1], args: [] } });
+      if (action === 'remove') codex.splice(codex.findIndex((s) => s.name === rest[0]), 1);
+      return '';
+    }
+    if (area === 'mcp') {
+      const data = read();
+      const scope = rest[rest.indexOf('-s') + 1];
+      const at = scope === 'local' ? ((data.projects ||= {})[cwd] ||= { mcpServers: {} }).mcpServers : data.mcpServers;
+      if (action === 'add-json') at[rest[0]] = JSON.parse(rest[1]);
+      if (action === 'remove') delete at[rest[0]];
+      if (action === 'list') return Object.keys(data.mcpServers).map((n) => `${n}: x - ✔ Connected`).join('\n');
+      write(data);
+      return '';
+    }
+    if (action === 'marketplace') return rest[0] === 'list' ? JSON.stringify([{ name: 'market', source: 'github', repo: 'someone/market' }]) : '';
+    if (action === 'list') return JSON.stringify(rest.includes('--available') ? { installed: plugins, available: [{ pluginId: 'charts@market', description: 'Draws charts', installCount: 3 }] } : plugins);
+    if (action === 'install') plugins.push({ id: rest[0], version: '1.0.0', scope: 'user', enabled: true });
+    if (action === 'enable' || action === 'disable') plugins = plugins.map((p) => (p.id === rest[0] ? { ...p, enabled: action === 'enable' } : p));
+    if (action === 'uninstall') plugins = plugins.filter((p) => p.id !== rest[0]);
+    return '';
+  };
+}
+
 // A stand-in provider for tests and the test copy: no model, no cost. The words in a message pick what it does.
 export function fakeProvider(name) {
   const chats = new Map();
@@ -43,7 +80,16 @@ export function fakeProvider(name) {
           emit({ type: 'limit', resets: Date.now() + 3_600_000 });
           return emit({ type: 'state', state: 'idle' });
         }
-        if (/many/.test(text)) {
+        if (/subagent/.test(text)) {
+          const id = `g${++n}`, call = { id, kind: 'tool', name: 'Agent', summary: 'Read two files', files: [], status: 'running', output: '', agent: { type: 'general-purpose', prompt: 'Read a.txt and b.txt', task: id, activity: 'Reading a.txt' } };
+          item(call);
+          item({ id: `g${++n}`, kind: 'tool', name: 'Read', summary: `${chat.cwd}/a.txt`, files: [], status: 'ok', output: 'alpha', parent: id });
+          item({ id: `p${++n}`, kind: 'tool', name: 'TodoWrite', summary: 'plan', files: [], status: 'ok', output: '', todos: [{ text: 'Read the files', status: 'completed' }, { text: 'Report back', status: 'in_progress' }] });
+          await new Promise((r) => setTimeout(r, 600));
+          item({ id: `g${++n}`, kind: 'assistant', text: 'Both read: **alpha** and beta.', parent: id });
+          item({ ...call, status: 'ok', output: 'alpha, beta', agent: { ...call.agent, activity: '', tools: 2, ms: 2800 } });
+          say('The subagent finished.');
+        } else if (/many/.test(text)) {
           const step = (name, summary, status = 'ok') => item({ id: `t${++n}`, kind: 'tool', name, summary, files: [], status, output: `${name} output` });
           step('Read', `${chat.cwd}/README.md`); step('Grep', 'createHub'); step('Bash', 'npm test', 'error'); step('Edit', `${chat.cwd}/src/app.js`);
           say('## Found it\n\nThe check in `hub.js` ran **twice**:\n\n- one on open\n- one on [reload](README.md)\n\n```js\n// keep one\nconst open = async (id) => {\n  if (chats.has(id)) return chats.get(id);\n  return start(id, { retries: 3, name: "main" });\n};\n```');
@@ -73,7 +119,7 @@ export function fakeProvider(name) {
           if (action === 'context') return { used: 2000, max: 10000, percent: 20, parts: [{ name: 'Messages', tokens: 2000 }] };
           if (action === 'mcp') return [{ name: 'notes', status: off.has('notes') ? 'disabled' : 'connected', tools: 3, error: '', canControl: true }];
           if (action === 'mcpToggle') { if (args.enabled) off.delete(args.name); else off.add(args.name); return null; }
-          if (action === 'mcpReconnect') return null;
+          if (action === 'mcpReconnect' || action === 'reload') return null;
           if (action === 'compact') { item({ id: `s${++n}`, kind: 'note', text: 'Conversation compacted' }); return null; }
           if (action === 'rewind') return { canRewind: true, filesChanged: [`${chat.cwd}/note.md`], insertions: 1, deletions: 1 };
           if (action === 'stopTask') { const t = [...chat.items.values()].find((i) => i.kind === 'task' && i.status === 'running'); if (t) item({ ...t, status: 'ok', output: 'stopped' }); return null; }

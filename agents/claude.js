@@ -3,6 +3,7 @@ import os from 'node:os';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fingerprint } from './config.js';
 
 export const clip = (s, n = 4000) => (s.length > n ? `${s.slice(0, n)}\n… (cut)` : s);
 const textOf = (content) => (typeof content === 'string' ? content : (content || []).map((c) => c.text || '').join('\n'));
@@ -16,6 +17,16 @@ const lines = (sign, text) => (text ? String(text).split('\n').map((l) => `${sig
 function diffOf(name, input = {}) {
   const edits = name === 'MultiEdit' ? input.edits || [] : name === 'Edit' ? [input] : name === 'Write' ? [{ new_string: input.content }] : [];
   return clip(edits.flatMap((e) => [...lines('-', e.old_string), ...lines('+', e.new_string)]).join('\n'), 8000);
+}
+
+// what a call adds to the plan or starts
+function extras(name, input = {}) {
+  if (name === 'Agent' || name === 'Task') return { agent: { type: input.subagent_type || 'agent', prompt: clip(String(input.prompt || '')) }, summary: clip(String(input.description || ''), 300) };
+  if (name === 'TodoWrite') return { todos: (input.todos || []).map((t) => ({ text: String(t.content), status: t.status })) };
+  if (name === 'TaskCreate') return { todo: { subject: input.subject } };
+  if (name === 'TaskUpdate') return { todo: { id: String(input.taskId), status: input.status, subject: input.subject } };
+  if (name === 'ExitPlanMode') return { plan: clip(String(input.plan || '')) };
+  return {};
 }
 
 const COMPACTED = 'This session is being continued from a previous conversation';
@@ -32,18 +43,45 @@ export function claudeReader(emit) {
   const tools = new Map(), streamed = new Map(), blocks = new Map(); // tool id -> item; message id -> text item ids awaiting their final form
   let current = '';
   const item = (it) => emit({ type: 'item', item: it });
-  const tasks = new Map();
+  const runs = new Map(); // task id -> the subagent call it belongs to, or its own line
+  const patch = (id, fields, agent = {}) => { const t = { ...tools.get(id), ...fields }; t.agent = { ...t.agent, ...agent }; tools.set(id, t); item(t); };
+  const used = (u) => (u ? { tools: u.tool_uses, tokens: u.total_tokens, ms: u.duration_ms } : {});
+  function task(m) {
+    if (m.subtype === 'task_started') {
+      if (m.ambient || m.skip_transcript) return;
+      if (tools.get(m.tool_use_id)?.agent) { runs.set(m.task_id, { agent: m.tool_use_id, background: !!m.is_backgrounded }); patch(m.tool_use_id, {}, { task: m.task_id }); return; }
+      const line = { id: `task:${m.task_id}`, kind: 'task', task: m.task_id, text: m.description, status: 'running', output: '' };
+      // a command you are waiting for already has its own row
+      runs.set(m.task_id, { line, shown: m.is_backgrounded !== false });
+      if (m.is_backgrounded !== false) item(line);
+      return;
+    }
+    const run = runs.get(m.task_id);
+    if (!run) return;
+    if (m.subtype === 'task_progress' && run.agent) patch(run.agent, {}, { activity: m.description, ...used(m.usage) });
+    if (m.subtype === 'task_updated' && m.patch?.is_backgrounded) {
+      run.background = true;
+      if (run.line && !run.shown) { run.shown = true; item(run.line); }
+    }
+    if (m.subtype === 'task_notification') {
+      run.done = true;
+      const status = m.status === 'failed' ? 'error' : 'ok';
+      if (run.agent) patch(run.agent, { status, ...(run.background && m.summary ? { output: clip(m.summary) } : {}) }, { activity: '', ...used(m.usage) });
+      else if (run.shown) { run.line = { ...run.line, status, output: clip(m.summary || m.status) }; item(run.line); }
+    }
+  }
   let compacted = false; // live, a boundary is followed by the summary message: one note for both
   return (m) => {
-    if (m.parent_tool_use_id) return; // a subagent's own conversation
+    const parent = m.parent_tool_use_id || ''; // set for what a subagent did
+    const own = (it) => item(parent ? { ...it, parent } : it);
     if (m.type === 'system') {
-      if (m.subtype === 'task_started' && !m.ambient && !m.skip_transcript) { const t = { id: `task:${m.task_id}`, kind: 'task', task: m.task_id, text: m.description, status: 'running', output: '' }; tasks.set(m.task_id, t); item(t); }
-      if (m.subtype === 'task_notification' && tasks.has(m.task_id)) item({ ...tasks.get(m.task_id), status: m.status === 'failed' ? 'error' : 'ok', output: clip(m.summary || m.status) });
+      if (m.subtype?.startsWith('task_')) task(m);
       if (m.subtype === 'compact_boundary') { compacted = true; item({ id: `c:${m.uuid}`, kind: 'note', text: 'Conversation compacted' }); }
       if (m.subtype === 'local_command_output') item({ id: `o:${m.uuid}`, kind: 'note', text: clip(m.content) });
       return;
     }
     if (m.type === 'stream_event') {
+      if (parent) return; // its text arrives whole
       const e = m.event;
       if (e.type === 'message_start') { current = e.message.id; blocks.clear(); }
       if (e.type === 'content_block_start' && e.content_block.type === 'text') {
@@ -58,12 +96,13 @@ export function claudeReader(emit) {
     const content = m.message?.content;
     if (m.type === 'assistant') {
       (content || []).forEach((c, i) => {
-        if (c.type === 'thinking' && c.thinking?.trim()) item({ id: `th:${m.uuid}:${i}`, kind: 'thinking', text: clip(c.thinking) });
-        if (c.type === 'text' && c.text.trim()) item({ id: streamed.get(m.message.id)?.shift() || `t:${m.uuid}:${i}`, kind: 'assistant', text: c.text });
+        if (c.type === 'thinking' && c.thinking?.trim()) own({ id: `th:${m.uuid}:${i}`, kind: 'thinking', text: clip(c.thinking) });
+        if (c.type === 'text' && c.text.trim()) own({ id: streamed.get(m.message.id)?.shift() || `t:${m.uuid}:${i}`, kind: 'assistant', text: c.text });
         if (c.type === 'tool_use') {
           const tool = { id: c.id, kind: 'tool', name: c.name, summary: summarize(c.input), files: [c.input?.file_path || c.input?.notebook_path].filter(Boolean), status: 'running', output: '' };
           const diff = diffOf(c.name, c.input);
           if (diff) tool.diff = diff;
+          Object.assign(tool, extras(c.name, c.input), parent ? { parent } : {});
           tools.set(c.id, tool);
           item(tool);
         }
@@ -73,11 +112,13 @@ export function claudeReader(emit) {
       const parts = typeof content === 'string' ? [{ type: 'text', text: content }] : content || [];
       parts.forEach((c, i) => {
         if (c.type === 'tool_result' && tools.has(c.tool_use_id)) {
+          const run = [...runs.values()].find((r) => r.agent === c.tool_use_id);
+          if (run?.background && !run.done) return; // only launched: its notification says how it ended
           const tool = { ...tools.get(c.tool_use_id), status: c.is_error ? 'error' : 'ok', output: clip(textOf(c.content)) };
           tools.set(tool.id, tool);
           item(tool);
         }
-        if (c.type !== 'text') return;
+        if (c.type !== 'text' || parent) return; // a subagent's instructions are not a message from you
         if (c.text.startsWith(COMPACTED)) {
           if (!compacted) item({ id: `u:${m.uuid}:${i}`, kind: 'note', text: 'Conversation compacted' });
           compacted = false;
@@ -100,22 +141,26 @@ export function claudeLimits(answer) {
     ...(limits.model_scoped || []).flatMap((m) => window(`Week · ${m.display_name}`, m))];
 }
 
-export function claudeProvider(sdk) {
+export function claudeProvider(sdk, { home = os.homedir() } = {}) {
   const load = async () => sdk || (sdk = await import('@anthropic-ai/claude-agent-sdk'));
   const base = (cwd) => ({ cwd, settingSources: ['user', 'project', 'local'], systemPrompt: { type: 'preset', preset: 'claude_code' } });
   // the history id of the message before `itemId`'s, '' when there is none
   const uuidOf = (itemId) => String(itemId).split(':')[1] || '';
   return {
+    fingerprint: (cwd) => fingerprint(home, 'claude', cwd),
     async list() {
       const { listSessions } = await load();
       return (await listSessions({ limit: 60 })).filter((s) => s.cwd)
         .map((s) => ({ id: s.sessionId, title: s.customTitle || s.summary || s.firstPrompt || 'Conversation', cwd: s.cwd, created: s.createdAt || s.lastModified, updated: s.lastModified }));
     },
     async history(id) {
-      const { getSessionMessages } = await load();
+      const { getSessionMessages, listSubagents, getSubagentMessages } = await load();
       const items = new Map();
       const read = claudeReader((e) => { if (e.type === 'item') items.set(e.item.id, e.item); });
       for (const m of await getSessionMessages(id)) read(m);
+      for (const agent of await Promise.resolve(listSubagents?.(id)).catch(() => []) || []) {
+        for (const m of await getSubagentMessages(id, agent).catch(() => [])) read(m);
+      }
       return [...items.values()];
     },
     // like the catalog: a process that is never sent a message, so asking costs nothing
@@ -178,7 +223,7 @@ export function claudeProvider(sdk) {
         return { behavior: 'allow', updatedInput: args, ...(reply.decision === 'always' && suggestions ? { updatedPermissions: suggestions } : {}) };
       }
       const q = query({ prompt: input(), options: { ...base(cwd), ...(id ? { resume: id } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}),
-        permissionMode: PERMISSION[mode], includePartialMessages: true, canUseTool, enableFileCheckpointing: true,
+        permissionMode: PERMISSION[mode], includePartialMessages: true, forwardSubagentText: true, canUseTool, enableFileCheckpointing: true,
         extraArgs: { 'thinking-display': 'summarized' }, ...(uploads ? { additionalDirectories: [uploads] } : {}) } });
       const read = claudeReader(emit);
       // was this turn refused because the plan's limit is used up?
@@ -224,6 +269,7 @@ export function claudeProvider(sdk) {
           if (action === 'mcpReconnect') return q.reconnectMcpServer(String(args.name));
           if (action === 'mcpToggle') return q.toggleMcpServer(String(args.name), !!args.enabled);
           if (action === 'compact') return this.send('/compact');
+          if (action === 'reload') { await q.reloadPlugins?.(); await q.reloadSkills(); return null; }
           if (action === 'rewind') return q.rewindFiles(uuidOf(args.item), { dryRun: !!args.dryRun });
           if (action === 'stopTask') return q.stopTask(String(args.task));
           throw Object.assign(new Error('That is not supported by Claude.'), { status: 400 });

@@ -6,9 +6,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHub } from './hub.js';
+import { createConfig } from './config.js';
 import { claudeProvider } from './claude.js';
 import { codexProvider } from './codex.js';
-import { fakeProvider } from './fake.js';
+import { fakeProvider, fakeRun } from './fake.js';
 import { createWorkspace } from './workspace.js';
 import { fail, isFolder, MODES } from './check.js';
 import { changes, findFiles, saveUpload, uploaded } from './folder.js';
@@ -29,18 +30,38 @@ async function bytes(req, limit = 20_000_000) {
 }
 const folder = (cwd) => { if (!isFolder(cwd)) throw fail(400, 'That folder does not exist.'); return cwd; };
 const UPLOADS = path.join(os.homedir(), 'homebot-uploads');
-const ACTIONS = ['context', 'mcp', 'mcpReconnect', 'mcpToggle', 'compact', 'rewind', 'stopTask'];
+const ACTIONS = ['context', 'mcp', 'mcpReconnect', 'mcpToggle', 'compact', 'rewind', 'stopTask', 'reload'];
 const mode = (value) => { if (value !== undefined && !MODES.includes(value)) throw fail(400, 'Unknown permission setting.'); return value; };
 
-export function createServer({ hub, workspace, key, uploads = UPLOADS }) {
+export function createServer({ hub, workspace, key, uploads = UPLOADS, config = createConfig() }) {
   if (!key || key.length < 16) throw new Error('AGENTS_KEY must be at least 16 characters.');
   const expected = digest(`Bearer ${key}`);
   const send = (res, status, data) => { res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(data)); };
+
+  // the folders you work in, for what is set up per project
+  const folders = () => { const w = workspace.view(); return [...new Set([...w.projects, ...w.sessions].map((x) => x.cwd).filter((c) => c && isFolder(c)))]; };
+  async function settings(req, res, url, name) {
+    if (req.method === 'GET') {
+      if (name === 'mcp') return send(res, 200, { ...await config.mcpList(folders()), folders: folders() });
+      if (name === 'skills') return send(res, 200, { skills: config.skills(folders()) });
+      if (name === 'plugins') return send(res, 200, await config.plugins());
+      if (name === 'plugins/search') return send(res, 200, { plugins: await config.pluginSearch((url.searchParams.get('q') || '').slice(0, 100)) });
+    } else if (req.method === 'POST') {
+      const b = await body(req);
+      if (name === 'mcp') { await config.mcpAdd(b); return send(res, 200, {}); }
+      if (name === 'mcp/remove') { await config.mcpRemove(b); return send(res, 200, {}); }
+      if (name === 'mcp/check') return send(res, 200, { servers: await config.mcpCheck(String(b.cwd || '')) });
+      if (name === 'plugins') { await config.pluginDo(b); await hub.reload(); return send(res, 200, {}); }
+      if (name === 'reload') return send(res, 200, { chats: await hub.reload() });
+    }
+    throw fail(404, 'Not found.');
+  }
 
   async function route(req, res) {
     if (!crypto.timingSafeEqual(digest(req.headers.authorization || ''), expected)) throw fail(401, 'Wrong key.');
     const url = new URL(req.url, 'http://agents');
     const get = req.method === 'GET', post = req.method === 'POST';
+    if (url.pathname.startsWith('/api/config/')) return settings(req, res, url, url.pathname.slice('/api/config/'.length));
     if (url.pathname === '/api/chats' && get) return send(res, 200, await hub.list()); // past conversations
     if (url.pathname === '/api/workspace' && get) return send(res, 200, workspace.view());
     if (url.pathname === '/api/uploads' && post) {
@@ -118,6 +139,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const workspace = createWorkspace({ hub,
     file: process.env.AGENTS_STATE || path.join(os.homedir(), '.config/homebot/workspace.json'),
     seed: process.env.AGENTS_SEED ?? path.join(os.homedir(), '.config/tmuxlab/projects.json') });
-  createServer({ hub, workspace, uploads, key: process.env.AGENTS_KEY }).listen(port, '127.0.0.1', () => console.log(`homebot-agents on 127.0.0.1:${port}${fake ? ' (stand-in agents)' : ''}`));
+  // stand-ins never touch your real settings
+  const pretend = fake ? path.join(path.dirname(process.env.AGENTS_STATE || os.tmpdir()), 'home') : '';
+  createServer({ hub, workspace, uploads, key: process.env.AGENTS_KEY, config: fake ? createConfig({ home: pretend, run: fakeRun(pretend) }) : createConfig() }).listen(port, '127.0.0.1', () => console.log(`homebot-agents on 127.0.0.1:${port}${fake ? ' (stand-in agents)' : ''}`));
   for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { hub.close(); process.exit(0); });
 }

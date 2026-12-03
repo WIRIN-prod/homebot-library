@@ -2,13 +2,13 @@
 
 // What the agent did: one compact row per tool, and a long run of them folded into one line.
 import { useState } from 'react';
-import { Brain, Check, ChevronRight, FilePen, FileText, Globe, ListTodo, Plug, Search, SquareTerminal, Wrench, X } from 'lucide-react';
+import { Bot, Brain, Check, ChevronRight, FilePen, FileText, Globe, ListTodo, Plug, Search, SquareTerminal, Wrench, X } from 'lucide-react';
 import { cn } from 'cn';
 import { Button } from '@/components/ui/button';
 import { Spinner } from '@/components/ui/spinner';
 import { Trace, TraceCollapsible, TraceCollapsibleContent, TraceCollapsibleTrigger, TraceIcon, TraceLine, TraceTitle } from '@/components/ui/trace';
 import { Diff } from './chat-controls';
-import { shortened, toolKind } from '../../lib/chat';
+import { agentStats, shortened, toolKind } from '../../lib/chat';
 
 const KINDS = {
   shell: [SquareTerminal, 'text-shell'], edit: [FilePen, 'text-warning'], read: [FileText, 'text-link'], search: [Search, 'text-[var(--syn-control)]'],
@@ -61,4 +61,31 @@ export function Steps({ items, live, summary, children }) {
     </Button>
     {open && <div className="flex flex-col gap-1.5 border-l pl-3">{children}</div>}
   </div>;
+}
+
+// a subagent: what it was asked, what it is doing, every step it took and what it answered
+export function AgentCard({ item, inside, draw, onStop }) {
+  const running = item.status === 'running';
+  const answered = inside.some((i) => i.kind === 'assistant');
+  return <Trace className={`msg-agentcall ${item.status} rounded-md border border-l-2 border-l-claude bg-card`}>
+    <TraceCollapsible>
+      <TraceCollapsibleTrigger className="w-full gap-2 px-2.5 py-2 text-left font-mono text-xs hover:bg-accent">
+        <Bot className="size-4 shrink-0 text-claude" aria-hidden="true"/>
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="truncate"><b className="font-semibold text-accent-foreground">{item.agent.type}</b> {item.summary}</span>
+          <span className={cn('truncate text-muted-foreground', running && item.agent.activity && 'text-link')}>{[agentStats(item, inside), running ? item.agent.activity || 'working' : ''].filter(Boolean).join(' · ')}</span>
+        </span>
+        <Status status={item.status}/>
+      </TraceCollapsibleTrigger>
+      <TraceCollapsibleContent>
+        <div className="flex flex-col gap-1.5 px-2.5 pb-2.5">
+          {item.agent.prompt && <pre className="agent-prompt max-h-32 overflow-auto rounded-md border border-dashed p-2 font-mono text-xs whitespace-pre-wrap text-muted-foreground">{item.agent.prompt}</pre>}
+          {inside.map((i) => <div key={i.id}>{draw(i)}</div>)}
+          {!answered && item.output && <pre className="max-h-72 overflow-auto font-mono text-xs whitespace-pre-wrap">{item.output}</pre>}
+          {!inside.length && !item.output && <p className="text-xs text-muted-foreground">Nothing to show yet.</p>}
+        </div>
+      </TraceCollapsibleContent>
+    </TraceCollapsible>
+    {running && item.agent.task && onStop && <Button variant="outline" size="xs" className="mx-2.5 mb-2 w-fit" onClick={() => onStop(item.agent.task)}>Stop subagent</Button>}
+  </Trace>;
 }

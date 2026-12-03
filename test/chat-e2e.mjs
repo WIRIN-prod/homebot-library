@@ -291,6 +291,65 @@ try {
     await pane(page).locator('.code-block', { hasText: 'js' }).getByRole('button', { name: 'Copy code' }).waitFor();
     await pane(page).locator('.status-bar', { hasText: 'ready' }).waitFor({ timeout: 8000 });
   });
+  await check('a subagent shows what it is doing, in the chat and in the session panel', async () => {
+    await send(page, 'use a subagent');
+    const card = pane(page).locator('.msg-agentcall').last();
+    await card.filter({ hasText: 'Reading a.txt' }).waitFor({ timeout: 8000 });
+    await said(page, 'The subagent finished.');
+    assert.match(await card.innerText(), /general-purpose Read two files[\s\S]*2 tools · 3s/);
+    await card.locator('[data-slot=trace-collapsible-trigger]').first().click();
+    await card.locator('.agent-prompt', { hasText: 'Read a.txt and b.txt' }).waitFor();
+    await card.locator('.msg-tool', { hasText: 'a.txt' }).waitFor();
+    await card.locator('.markdown-body', { hasText: 'Both read: alpha and beta.' }).waitFor();
+    await page.getByRole('button', { name: 'Session panel' }).click();
+    const panel = page.locator('.session-panel');
+    await panel.locator('.panel-task', { hasText: 'Read two files' }).waitFor();
+    await panel.locator('.panel-step', { hasText: 'Report back' }).waitFor();
+    await panel.getByText('20%', { exact: true }).waitFor({ timeout: 8000 });
+    await page.screenshot({ path: `${SHOTS}/agents-panel.png` });
+    await page.reload();
+    await pane(page).locator('.msg-agentcall', { hasText: 'Read two files' }).first().waitFor({ timeout: 15000 }); // the panel holds a second one
+    await panel.locator('.panel-task').first().waitFor();
+    await page.getByRole('button', { name: 'Session panel' }).click();
+    await panel.waitFor({ state: 'detached' });
+  });
+  await check('Customize: add and remove an MCP server without showing its secret; plugins and skills', async () => {
+    await page.getByRole('button', { name: 'Customize' }).click();
+    const custom = page.locator('.customize');
+    await custom.getByRole('button', { name: 'Add server' }).click();
+    await custom.getByLabel('Name').fill('notes');
+    await custom.getByLabel('Command', { exact: true }).fill('npx -y notes-server --api-key hunter2secret');
+    await custom.getByLabel('Variables').fill('TOKEN=topsecret');
+    await custom.getByRole('switch', { name: 'Add for Codex' }).click();
+    await custom.getByRole('button', { name: 'Add', exact: true }).click();
+    await custom.locator('.config-server').nth(1).waitFor({ timeout: 8000 });
+    const shown = await custom.innerText();
+    assert.match(shown, /notes[\s\S]*TOKEN set/);
+    assert.doesNotMatch(shown, /hunter2secret|topsecret/);
+    await custom.getByRole('button', { name: 'Check connections' }).click();
+    await custom.getByText('Connected').first().waitFor({ timeout: 8000 });
+    await page.screenshot({ path: `${SHOTS}/customize-mcp.png` });
+    for (let left = await custom.locator('.config-server').count(); left > 0; left--) {
+      await custom.getByRole('button', { name: 'Remove notes' }).first().click();
+      await page.getByRole('alertdialog').getByRole('button', { name: 'Remove' }).click();
+      await page.waitForFunction((n) => document.querySelectorAll('.config-server').length < n, left, { timeout: 8000 });
+    }
+    await custom.getByRole('tab', { name: 'Plugins' }).click();
+    await custom.getByRole('switch', { name: 'Use sample@market' }).click();
+    await page.waitForFunction(() => document.querySelector('[aria-label="Use sample@market"]')?.getAttribute('aria-checked') === 'false', null, { timeout: 8000 });
+    await custom.getByLabel('Find a plugin').fill('chart');
+    await custom.getByRole('button', { name: 'Search' }).click();
+    await custom.locator('.config-found').getByRole('button', { name: 'Install' }).click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Install' }).click();
+    await custom.locator('.config-plugin', { hasText: 'charts@market' }).waitFor({ timeout: 8000 });
+    await custom.getByRole('tab', { name: 'Skills' }).click();
+    await custom.getByRole('button', { name: 'Reload in open chats' }).click();
+    await custom.getByText(/Reloaded in|No chat is running/).waitFor({ timeout: 8000 });
+    await page.keyboard.press('Escape');
+    await custom.waitFor({ state: 'detached' });
+    await menu('Reload skills and plugins');
+    await pane(page).getByText('Skills and plugins reloaded.').waitFor({ timeout: 8000 });
+  });
   await check('MCP servers, restart, changes', async () => {
     await menu('MCP servers');
     await dialog(page).getByRole('switch', { name: 'Use notes' }).click();
