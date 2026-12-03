@@ -25,7 +25,8 @@ import { Trace, TraceIcon, TraceLine, TraceTitle } from '@/components/ui/trace';
 import Composer, { setDraft } from './composer';
 import { ChangesSheet, ChatMenu, ContextDialog, McpDialog, RestoreDialog } from './chat-controls';
 import { Steps, Thinking, Tool } from './steps';
-import { agentApi, applyEvent, eventsUrl, fileName, libraryPath, linkTarget, PROVIDERS, splitAttached, shortened, stepSummary, transcript } from '../../lib/chat';
+import FileDrawer from './file-drawer';
+import { agentApi, applyEvent, eventsUrl, fileName, libraryPath, linkPaths, linkTarget, PROVIDERS, splitAttached, shortened, stepSummary, transcript } from '../../lib/chat';
 
 const AGENTS = { claude: [Bot, 'text-claude'], codex: [Code2, 'text-codex'] };
 // sending always takes you to the bottom, wherever you were reading
@@ -82,7 +83,7 @@ function Item({ item, cwd, onFile, markdown, onEdit, onRestore, onStopTask }) {
     </MessageContent></Message>;
   }
   if (item.kind === 'note') return <Marker className="msg-note font-mono text-xs"><MarkerContent className="whitespace-pre-wrap">{item.text}</MarkerContent></Marker>;
-  if (item.kind === 'assistant') return <Message className="msg-agent group/msg"><MessageContent className="gap-1"><Bubble variant="ghost" className="w-full"><BubbleContent className="w-full"><div className="markdown-body"><ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight]} components={markdown}>{item.text}</ReactMarkdown></div></BubbleContent></Bubble><div className="flex"><Action label="Copy reply" onClick={() => copy(item.text)}><Copy/></Action></div></MessageContent></Message>;
+  if (item.kind === 'assistant') return <Message className="msg-agent group/msg"><MessageContent className="gap-1"><Bubble variant="ghost" className="w-full"><BubbleContent className="w-full"><div className="markdown-body"><ReactMarkdown remarkPlugins={[remarkGfm, linkPaths]} rehypePlugins={[rehypeHighlight]} components={markdown}>{item.text}</ReactMarkdown></div></BubbleContent></Bubble><div className="flex"><Action label="Copy reply" onClick={() => copy(item.text)}><Copy/></Action></div></MessageContent></Message>;
   if (item.kind === 'thinking') return <Thinking item={item}/>;
   if (item.kind === 'task') return <Trace className={`msg-task ${item.status}`}>
     <TraceLine status={TRACE[item.status]} className="font-mono text-xs"><TraceIcon className="text-claude"><ListTodo/></TraceIcon><TraceTitle><b className="font-semibold">Task</b> {item.text}{item.output && <span className="text-muted-foreground"> · {item.output}</span>}</TraceTitle></TraceLine>
@@ -126,7 +127,7 @@ function Ask({ ask, onAnswer }) {
 
 // session: an open one (you can write), or null for a past chat; past: that chat's details when known
 // side: a side chat, shown in a sheet over the chat it was forked from
-export default function ChatPane({ session, chatId, past, hostRoot, onOpenFile, onBack, onShowFiles, onReopen, onOpenSession, refresh, nav, side }) {
+export default function ChatPane({ session, chatId, past, hostRoot, home, onBack, onShowFiles, onReopen, onOpenSession, refresh, nav, side }) {
   const [view, setView] = useState(null);
   const [started, setStarted] = useState('');
   const [error, setError] = useState('');
@@ -198,7 +199,8 @@ export default function ChatPane({ session, chatId, past, hostRoot, onOpenFile, 
     setPicked((old) => ({ ...old, ...fields }));
     if (await act(`sessions/${session.id}`, fields)) refresh(); else setPicked({});
   };
-  const openFile = (file) => { const rel = libraryPath(hostRoot, file, cwd); return rel && onOpenFile && (() => onOpenFile(rel)); };
+  const [peek, setPeek] = useState(null); // the file in the drawer
+  const openFile = (file) => { const rel = libraryPath(hostRoot, file, cwd); return rel && (() => setPeek(rel)); };
   async function fork(item) {
     const result = await act(`sessions/${session.id}/fork`, item ? { before: item.id } : {});
     if (!result) return;
@@ -225,8 +227,8 @@ export default function ChatPane({ session, chatId, past, hostRoot, onOpenFile, 
   const rows = view ? transcript(view.items, thinking) : [];
   const links = useRef(null);
   links.current = (href) => {
-    const { url, file } = linkTarget(hostRoot, href, cwd);
-    return file && onOpenFile ? { open: () => onOpenFile(file) } : { url };
+    const { url, file } = linkTarget(hostRoot, href, cwd, home);
+    return file ? { open: () => setPeek(file) } : { url };
   };
   const markdown = useMemo(() => markdownFor((href) => links.current(href)), []);
 
@@ -284,6 +286,7 @@ export default function ChatPane({ session, chatId, past, hostRoot, onOpenFile, 
       {percent !== null && <button type="button" className="context-meter shrink-0 cursor-pointer hover:underline" onClick={() => setPanel('context')} aria-label={`Context ${percent}% used`}>context {percent}%</button>}
       <span className="shrink-0">{PROVIDERS[provider]}</span>
     </footer>}
+    <FileDrawer target={peek} onClose={() => setPeek(null)}/>
     {session && !side && <>
       <ContextDialog chatId={id} open={panel === 'context'} onClose={() => setPanel('')}/>
       <McpDialog chatId={id} open={panel === 'mcp'} onClose={() => setPanel('')} onRestart={restart}/>
@@ -292,7 +295,7 @@ export default function ChatPane({ session, chatId, past, hostRoot, onOpenFile, 
       <Sheet open={!!sideChat} onOpenChange={(next) => !next && closeSide()}>
         <SheetContent className="data-[side=right]:w-full data-[side=right]:sm:max-w-xl">
           <SheetHeader><SheetTitle>Side chat</SheetTitle><SheetDescription>Knows this conversation. Nothing here is added to it.</SheetDescription></SheetHeader>
-          <div className="min-h-0 flex-1">{sideChat && <ChatPane key={sideChat.id} side session={sideChat} hostRoot={hostRoot} refresh={refresh}/>}</div>
+          <div className="min-h-0 flex-1">{sideChat && <ChatPane key={sideChat.id} side session={sideChat} hostRoot={hostRoot} home={home} refresh={refresh}/>}</div>
         </SheetContent>
       </Sheet>
     </>}

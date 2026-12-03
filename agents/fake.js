@@ -49,7 +49,8 @@ export function fakeProvider(name) {
           const reply = await ask({ kind: 'question', title: `${name} has a question`, questions: [{ key: 'q', header: 'Colour', question: 'Red or blue?', multiSelect: false, options: [{ label: 'Red', description: 'warm' }, { label: 'Blue', description: 'cool' }] }] }, abort.signal);
           if (stopped) return;
           say(`You chose ${reply.answers?.q?.[0] || 'nothing'}.`);
-        } else if (/edit/.test(text)) {
+        } else if (/links/.test(text)) say(`Done linking: \`nowhere.md\`, the folder \`${chat.cwd}/\` and https://example.com/docs`);
+        else if (/edit/.test(text)) {
           item({ id: `t${++n}`, kind: 'tool', name: 'Edit', summary: `${chat.cwd}/note.md`, files: [`${chat.cwd}/note.md`], status: 'ok', output: '', diff: '- old line\n+ new line' });
           say('I **edited** [the note](note.md).\n\n![tracker](https://example.invalid/p.png)\n\n<img src=x onerror="window.__pwned=1">');
         } else say(`You said: ${text}`);

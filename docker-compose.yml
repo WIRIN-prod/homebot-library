@@ -6,6 +6,7 @@ services:
     container_name: ${READER_NAME:-homebot-reader}
     environment:
       DOCS_ROOT: /docs
+      AGENT_HOME: ${AGENT_HOME:-${HOME:-}} # what ~ means in a chat
       HOST_DOCS_ROOT: ${DOCS_DIR:-/home/w1}
       DOCS_PASSWORD: ${DOCS_PASSWORD:?Add DOCS_PASSWORD to .env}
       AUTH_SECRET: ${AUTH_SECRET:?Add AUTH_SECRET to .env}

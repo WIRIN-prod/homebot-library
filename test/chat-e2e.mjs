@@ -110,17 +110,41 @@ try {
     assert.ok(end < 40 && below < 160, `${end}px short of the end, ${below}px under the new message`);
     await pane(page).getByLabel('Stop', { exact: true }).click();
   });
-  await check('agent text cannot run script or load things; its files open beside the chat', async () => {
+  await check('agent text cannot run script or load things; its files open in a drawer', async () => {
     await send(page, 'edit the note');
     await said(page, 'edited');
     await page.waitForFunction(() => !/working|needs you/.test(document.querySelector('[data-sidebar="sidebar"] .chat-row')?.innerText || ''), null, { timeout: 700 });
     assert.equal(await page.evaluate(() => window.__pwned), undefined);
     assert.equal(await pane(page).locator('.msg-agent img').count(), 0);
     await pane(page).locator('.msg-link', { hasText: 'the note' }).click();
-    await page.locator('.split-files .markdown-body', { hasText: 'A file to read' }).waitFor({ timeout: 8000 });
+    const drawer = page.locator('.file-drawer');
+    await drawer.locator('.markdown-body', { hasText: 'A file to read' }).waitFor({ timeout: 8000 });
     await page.waitForTimeout(900);
     await page.screenshot({ path: `${SHOTS}/chat-file.png` });
+    assert.equal((await drawer.boundingBox()).x, 0);
+    const [download] = await Promise.all([page.waitForEvent('download'), drawer.getByRole('button', { name: 'Download this file' }).click()]);
+    assert.equal(download.suggestedFilename(), 'note.md');
+    await drawer.getByRole('button', { name: 'Close the file' }).click();
+    await drawer.waitFor({ state: 'detached' });
     assert.ok(await pane(page).isVisible());
+  });
+  await check('paths and addresses in a reply are links: a folder, a missing file, a new tab', async () => {
+    const folder = new URL(page.url()); // the chat's own folder
+    await send(page, 'links please');
+    await said(page, 'Done linking');
+    const reply = pane(page).locator('.msg-agent', { hasText: 'Done linking' }).last();
+    const drawer = page.locator('.file-drawer');
+    await reply.locator('.msg-link', { hasText: 'nowhere.md' }).click();
+    await drawer.getByText('Could not find this file.').waitFor({ timeout: 8000 });
+    await page.keyboard.press('Escape');
+    await drawer.waitFor({ state: 'detached' });
+    await reply.locator('.msg-link', { hasText: /\/$/ }).click(); // the folder
+    await drawer.locator('.file-grid').waitFor({ timeout: 8000 });
+    await page.keyboard.press('Escape');
+    await drawer.waitFor({ state: 'detached' });
+    const web = reply.getByRole('link', { name: 'https://example.com/docs' });
+    assert.equal(await web.getAttribute('target'), '_blank');
+    assert.equal(page.url(), folder.href);
   });
   await check('open Codex and a terminal from the project; all stay after a reload', async () => {
     await project(page, 'Notes').getByRole('button', { name: 'New in Notes' }).click();
