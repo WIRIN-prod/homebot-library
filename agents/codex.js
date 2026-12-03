@@ -59,6 +59,12 @@ function rpc() {
   };
 }
 
+export function codexLimits(answer) {
+  const named = (mins) => (mins === 10080 ? 'Week' : mins >= 1440 ? `${Math.round(mins / 1440)} day` : `${Math.round(mins / 60)} hours`);
+  return [answer?.rateLimits?.primary, answer?.rateLimits?.secondary].filter(Boolean)
+    .map((w) => ({ label: named(w.windowDurationMins), used: Math.round(w.usedPercent), resets: w.resetsAt ? w.resetsAt * 1000 : null }));
+}
+
 export function codexProvider(server = rpc()) {
   return {
     async list() {
@@ -68,6 +74,10 @@ export function codexProvider(server = rpc()) {
     async history(id) {
       const { thread } = await server.call('thread/read', { threadId: id, includeTurns: true });
       return thread.turns.flatMap((t) => t.items.map(codexItem)).filter(Boolean);
+    },
+    async usage() {
+      try { return codexLimits(await server.call('account/rateLimits/read')); }
+      catch (e) { throw /401|token_revoked/.test(e.message) ? new Error('Sign in to Codex again: codex login --device-auth') : e; }
     },
     async catalog(cwd) {
       const [{ data: models }, skills] = await Promise.all([server.call('model/list', {}), server.call('skills/list', { cwds: [cwd] }).catch(() => ({ data: [] }))]);

@@ -26,6 +26,7 @@ import Composer, { setDraft } from './composer';
 import { ChangesSheet, ChatMenu, ContextDialog, McpDialog, RestoreDialog } from './chat-controls';
 import { Steps, Thinking, Tool } from './steps';
 import FileDrawer from './file-drawer';
+import UsageBar from './usage';
 import { agentApi, applyEvent, eventsUrl, fileName, libraryPath, linkPaths, linkTarget, PROVIDERS, splitAttached, shortened, stepSummary, transcript } from '../../lib/chat';
 
 const AGENTS = { claude: [Bot, 'text-claude'], codex: [Code2, 'text-codex'] };
@@ -246,6 +247,10 @@ export default function ChatPane({ session, chatId, past, hostRoot, home, onBack
       {session && <ChatMenu provider={provider} started={!!id} thinking={thinking} onThinking={showThinking} onOpen={setPanel} onFork={() => fork()} onSide={openSide} onRestart={restart}/>}
     </header>}
     {offline && <Marker variant="separator" className="px-4 py-1" role="status"><MarkerContent>Reconnecting…</MarkerContent></Marker>}
+    <div className="@container flex min-h-0 flex-1 flex-col">
+    <div className="flex min-h-0 flex-1 flex-col @3xl:flex-row">
+    {!side && provider && <UsageBar provider={provider} turn={view?.state === 'idle'}/>}
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
     <MessageScrollerProvider autoScroll defaultScrollPosition="end">
       <Follow when={sent}/>
       <MessageScroller className="min-h-0 flex-1">
@@ -279,6 +284,9 @@ export default function ChatPane({ session, chatId, past, hostRoot, home, onBack
           onSend={send} onStop={stop} onChange={change}
           extra={{ side }}/>
         : <Button variant="outline" className="self-center" onClick={onReopen}><RotateCcw data-icon="inline-start"/>Reopen as session</Button>}
+    </div>
+    </div>
+    </div>
     </div>
     {!side && <footer className="status-bar flex h-6 shrink-0 items-center gap-3 bg-statusbar px-3 font-mono text-[0.6875rem] text-white">
       <span className="flex shrink-0 items-center gap-1.5 font-semibold" role="status">{view?.asks.length ? <CircleAlert className="size-3"/> : working ? <Spinner className="size-3"/> : <Check className="size-3"/>}{view?.asks.length ? 'needs you' : working ? 'working' : session ? 'ready' : 'past chat'}</span>

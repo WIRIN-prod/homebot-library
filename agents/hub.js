@@ -15,7 +15,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
   };
   const live = new Map(), watchers = new Map(), done = new Set();
   let asks = 0, queued = 0;
-  const catalogs = new Map();
+  const catalogs = new Map(), usages = new Map();
   let known = () => undefined; // set by the workspace: the conversations that are open sessions
   const split = (key) => { const at = key.indexOf(':'); return [providers[key.slice(0, at)], key.slice(at + 1), key.slice(0, at)]; };
   const tell = (key, event) => { if (key) for (const fn of watchers.get(key) || []) fn(event); };
@@ -261,6 +261,15 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       catch (e) { throw e.status ? e : fail(502, e.message); }
       lists.clear();
       return made ? `${name}:${made}` : '';
+    },
+    // asked at most once a minute, however many screens are open
+    usage(provider) {
+      if (!providers[provider]) throw fail(400, 'Unknown agent.');
+      const hit = usages.get(provider);
+      if (hit && Date.now() - hit.at < 60_000) return hit.value;
+      const value = providers[provider].usage().catch((e) => { usages.delete(provider); throw fail(502, e.message); });
+      usages.set(provider, { at: Date.now(), value });
+      return value;
     },
     catalog(provider, cwd) {
       if (!providers[provider]) throw fail(400, 'Unknown agent.');

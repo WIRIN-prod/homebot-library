@@ -1,4 +1,5 @@
 // Claude Code through the Claude Agent SDK, with the host's own sign-in, settings, skills and hooks.
+import os from 'node:os';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -90,6 +91,15 @@ export function claudeReader(emit) {
   };
 }
 
+// the plan's limits as Homebot shows them: percent used, and when each starts again
+export function claudeLimits(answer) {
+  const limits = answer?.rate_limits_available && answer.rate_limits;
+  if (!limits) return [];
+  const window = (label, w) => (w && w.utilization != null ? [{ label, used: Math.round(w.utilization), resets: Date.parse(w.resets_at) || null }] : []);
+  return [...window('5 hours', limits.five_hour), ...window('Week', limits.seven_day),
+    ...(limits.model_scoped || []).flatMap((m) => window(`Week · ${m.display_name}`, m))];
+}
+
 export function claudeProvider(sdk) {
   const load = async () => sdk || (sdk = await import('@anthropic-ai/claude-agent-sdk'));
   const base = (cwd) => ({ cwd, settingSources: ['user', 'project', 'local'], systemPrompt: { type: 'preset', preset: 'claude_code' } });
@@ -107,6 +117,17 @@ export function claudeProvider(sdk) {
       const read = claudeReader((e) => { if (e.type === 'item') items.set(e.item.id, e.item); });
       for (const m of await getSessionMessages(id)) read(m);
       return [...items.values()];
+    },
+    // like the catalog: a process that is never sent a message, so asking costs nothing
+    async usage() {
+      const { query } = await load();
+      let end;
+      async function* silent() { await new Promise((r) => { end = r; }); }
+      const q = query({ prompt: silent(), options: { cwd: os.homedir(), settingSources: [] } });
+      const timer = setTimeout(() => q.close?.(), 30_000);
+      // the SDK marks this call experimental: if an update renames it, the bar says it can't read usage
+      try { return claudeLimits(await q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true })); }
+      finally { clearTimeout(timer); end?.(); q.close?.(); }
     },
     // asks a process that is never sent a message what it offers in this folder
     async catalog(cwd) {
