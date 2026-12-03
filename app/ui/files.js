@@ -102,7 +102,7 @@ function UniversalViewer({ file }) {
   }
   return <Empty className="border">
     <EmptyHeader><EmptyMedia variant="icon"><File/></EmptyMedia><EmptyTitle>{file.name}</EmptyTitle><EmptyDescription>{niceBytes(file.size)} · This format is available to download.</EmptyDescription></EmptyHeader>
-    <EmptyContent><Button variant="outline" render={<a href={raw} download={file.name}/>} nativeButton={false}><ArrowDownToLine data-icon="inline-start"/>Download file</Button></EmptyContent>
+    <EmptyContent><Button variant="outline" render={<a href={`${raw}&download=1`} download={file.name}/>} nativeButton={false}><ArrowDownToLine data-icon="inline-start"/>Download file</Button></EmptyContent>
   </Empty>;
 }
 
@@ -176,7 +176,7 @@ export default function Files({ path: folderPath, filePath, hidden, theme, onNav
   const crumbs = path ? path.split('/').filter(Boolean) : [];
   const copy = async (value, message = 'Copied to clipboard') => { try { await navigator.clipboard.writeText(value); toast(message); } catch { toast('Clipboard unavailable'); } };
   const openLinked = (target, folder = false) => onNavigate(folder ? { path: target } : { file: target });
-  function downloadCurrent() { if(!file)return;const a=document.createElement('a');if(file.kind==='markdown'||file.kind==='code'){a.href=URL.createObjectURL(new Blob([file.content],{type:'text/plain;charset=utf-8'}));setTimeout(()=>URL.revokeObjectURL(a.href),1000)}else a.href=`/api/raw?path=${encodeURIComponent(file.path)}`;a.download=file.name;a.click(); }
+  function downloadCurrent() { if(!file)return;const a=document.createElement('a');a.href=`/api/raw?path=${encodeURIComponent(file.path)}&download=1`;a.download=file.name;a.click(); }
 
   const up = parentOf(path);
   return <div className="flex size-full min-h-0 min-w-0 flex-col bg-background">

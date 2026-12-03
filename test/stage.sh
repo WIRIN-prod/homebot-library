@@ -9,7 +9,8 @@ TMUXLAB_DIR="${TMUXLAB_DIR:-/home/w1/tmuxlab}"
 export READER_NAME=homebot-stage-reader CADDY_NAME=homebot-stage-caddy READER_PORT=13001 \
   HOMEBOT_SITES=https://localhost:18444 TMUXLAB_UPSTREAM=127.0.0.1:7682 TMUXLAB_KEY=stage-token-1234 \
   DOCS_PASSWORD=stage-passphrase-0123 AUTH_SECRET=stage-secret-0123456789 DOCS_DIR="${STAGE_DOCS:-$STAGE/docs}" \
-  AGENTS_PORT=7691 AGENTS_KEY=stage-agents-key-0123
+  AGENTS_PORT=7691 AGENTS_KEY=stage-agents-key-0123 \
+  APK_DIR="${APK_DIR:-$STAGE/apk}"
 compose() { docker compose -p homebot-webos --env-file /dev/null "$@"; }
 engine_start() {
   (cd "$TMUXLAB_DIR" && TMUXLAB_SOCKET=tlstage TMUXLAB_HOME="$STAGE/conf" TMUXLAB_TOKEN="${STAGE_ENGINE_TOKEN:-stage-token-1234}" PORT=7682 HOST=127.0.0.1 \
@@ -25,7 +26,7 @@ agents_start() { # stand-in agents: no model, no cost
 engine_stop() { [ -f "$STAGE/engine.pid" ] && kill "$(cat "$STAGE/engine.pid")" 2>/dev/null || true; rm -f "$STAGE/engine.pid"; }
 case "${1:-}" in
   up)
-    mkdir -p "$STAGE/conf" "$STAGE/docs/a b/it's ü"
+    mkdir -p "$STAGE/apk" "$STAGE/conf" "$STAGE/docs/a b/it's ü"
     printf '# Staging note\n\nA file to read beside the terminal.\n' > "$STAGE/docs/a b/it's ü/note.md"
     printf '# Welcome\n' > "$STAGE/docs/README.md"
     # a stand-in agent: works, asks, finishes, each time Enter is pressed (the server knows it by its name)
@@ -38,6 +39,9 @@ clear; echo '● All done'; read -r _
 AGENT
     chmod a+rx "$STAGE/docs/claude"
     chmod -R a+rX "$STAGE/docs"
+    # a stand-in build, unless APK_DIR already holds a real one
+    [ -f "$APK_DIR/homebot.apk" ] || { echo stand-in > "$APK_DIR/homebot.apk"; echo 1.0.0 > "$APK_DIR/homebot.version"; }
+    chmod -R a+rX "$APK_DIR"
     [ -f "$STAGE/engine.pid" ] || engine_start
     agents_start
     compose up -d --build --wait ;;

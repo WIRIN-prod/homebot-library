@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- HTTPS only. This app also trusts your server's own certificate authority, which build.sh puts in res/raw. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="@raw/homebot_ca" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>
