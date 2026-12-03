@@ -37,11 +37,12 @@ const toUrl = ({ path, file, term, chat, s }) => {
 };
 const readSplit = () => { try { return Math.max(25, Math.min(75, Number(localStorage.getItem('homebot-split')) || 50)); } catch { return 50; } };
 
-// below this a file and a chat do not fit side by side
+// below this a file and a chat do not fit side by side: the files lie over the chat until closed
+const NARROW = '(max-width: 999px)';
 function useNarrow() {
   const [narrow, setNarrow] = useState(false);
   useEffect(() => {
-    const query = matchMedia('(max-width: 999px)');
+    const query = matchMedia(NARROW);
     const set = () => setNarrow(query.matches);
     set(); query.addEventListener('change', set);
     return () => query.removeEventListener('change', set);
@@ -81,16 +82,22 @@ export default function Shell({ hostRoot, home }) {
     for (const key of ['term', 's', 'chat']) if (changes[key]) for (const other of ['term', 's', 'chat']) if (other !== key) next[other] = '';
     if ('file' in changes && !('path' in changes)) next.path = null;
     if ('path' in changes && !('file' in changes)) next.file = '';
+    // where only one pane fits, opening a session puts the files away
+    if ((changes.term || changes.s || changes.chat) && !('path' in changes) && matchMedia(NARROW).matches) { next.path = null; next.file = ''; }
     history[replace ? 'replaceState' : 'pushState']({}, '', toUrl(next));
     setRoute(next); setMoves((n) => n + 1);
   }, []);
-  // already on it: no extra Back step
-  const openSession = useCallback((name) => (readRoute().term === name ? setMoves((n) => n + 1) : navigate({ term: name })), [navigate]);
-  const openChat = useCallback((id) => (readRoute().s === id ? setMoves((n) => n + 1) : navigate({ s: id })), [navigate]);
-  const openPast = useCallback((id) => (readRoute().chat === id ? setMoves((n) => n + 1) : navigate({ chat: id })), [navigate]);
+  // already looking at it: no extra Back step. Under the files it is not being looked at.
+  const show = useCallback((key, value) => {
+    const now = readRoute();
+    const covered = matchMedia(NARROW).matches && (now.path != null || now.file);
+    if (now[key] === value && !covered) setMoves((n) => n + 1); else navigate({ [key]: value });
+  }, [navigate]);
+  const openSession = useCallback((name) => show('term', name), [show]);
+  const openChat = useCallback((id) => show('s', id), [show]);
+  const openPast = useCallback((id) => show('chat', id), [show]);
   const openAgent = useCallback((a) => { if (a.chat) return openChat(a.key); setGoto({ session: a.session, window: a.window, pane: a.pane }); openSession(a.session); }, [openSession, openChat]);
   const openSearch = () => setSearchOpen(true);
-  const goHome = () => navigate({ path: '', term: '', chat: '', s: '' });
 
   useEffect(() => {
     try { setTheme(localStorage.getItem('homebot-theme') || 'dark'); setRecent(JSON.parse(localStorage.getItem('homebot-recent')||'[]')); } catch {}
@@ -189,8 +196,8 @@ export default function Shell({ hostRoot, home }) {
       openChat(session.id);
     } catch (e) { showToast(e.message); }
   }
-  async function reopen() {
-    try { const { session } = await agentApi('sessions', { chat: past }); await workspace.refresh(); openChat(session.id); }
+  async function reopen(chat) {
+    try { const { session } = await agentApi('sessions', { chat }); await workspace.refresh(); openChat(session.id); }
     catch (e) { showToast(e.message); }
   }
 
@@ -213,7 +220,7 @@ export default function Shell({ hostRoot, home }) {
   </Collapsible>;
   const place = (key, label, Icon, active, onClick, title) => <SidebarMenuItem key={key}><SidebarMenuButton className="rounded-none border-l-2 border-transparent pl-3.5 data-active:border-sidebar-primary" isActive={active} onClick={onClick} title={title}><Icon/><span>{label}</span></SidebarMenuButton></SidebarMenuItem>;
   const filesList = <>
-    <SidebarMenu>{place('all', 'All files', Home, !side && !path && !file, goHome)}</SidebarMenu>
+    <SidebarMenu>{place('all', 'All files', Home, showFiles && !path && !file, () => navigate({ path: '' }))}</SidebarMenu>
     {projects.length > 0 && section('Projects', <SidebarMenu>{projects.filter((p) => p.cwd).map((p) => place(p.id, p.label, Folder, showFiles && hereOnDisk === p.cwd, () => browse(p.cwd), p.cwd))}</SidebarMenu>, true)}
     {recent.length > 0 && section('Recently opened', <SidebarMenu>{recent.map((item) => place(item, item.split('/').pop(), FileText, file === item, () => navigate({ file: item }), item))}</SidebarMenu>, true)}
     {section('Folder tree', <SidebarMenu>{rootEntries === null ? <><SidebarMenuSkeleton showIcon/><SidebarMenuSkeleton showIcon/></> : rootEntries.map(libraryEntry)}</SidebarMenu>)}
@@ -224,8 +231,8 @@ export default function Shell({ hostRoot, home }) {
   }
   const newHere = () => ({ cwd: hereOnDisk, project: projectFor(projects, hereOnDisk)?.id });
 
-  const filesShown = showFiles && !(side && narrow);
-  const sideShown = Boolean(side);
+  const filesShown = showFiles;
+  const sideShown = Boolean(side) && !(showFiles && narrow);
   const navFor = <NavButton waiting={agentList.waiting}/>;
   const here = (folder) => {
     const cwd = hostPath(hostRoot, folder);
@@ -244,7 +251,7 @@ export default function Shell({ hostRoot, home }) {
       onStart={(provider) => startChat(provider, newHere().cwd, newHere().project)} onTerminal={() => setDialog({ type: 'new', ...newHere() })} onProject={() => setProjectDialog({ cwd: hereOnDisk })}
       chats={<ChatList workspace={workspace} terminals={{ sessions, error }} notify={agentList} activeChat={sid} activeTerm={term} folder={showFiles ? hereOnDisk : ''}
         onFolder={browse} onStart={(provider, p) => startChat(provider, p.cwd || hereOnDisk, p.id)} onTerminal={(p) => setDialog({ type: 'new', cwd: p.cwd || hereOnDisk, project: p.id })}
-        onOpenChat={openChat} onEditChat={setChatDialog} onOpenTerm={openSession} onGo={openAgent} onEditTerm={setDialog} onEditProject={setProjectDialog} onAnswer={answer}/>}
+        onOpenChat={openChat} onReopen={reopen} onEditChat={setChatDialog} onOpenTerm={openSession} onGo={openAgent} onEditTerm={setDialog} onEditProject={setProjectDialog} onAnswer={answer}/>}
       files={filesList}
       history={<PastChats openChats={new Set(workspace.sessions.map((s) => s.chat))} active={past} onOpen={openPast}/>}/>
 
@@ -254,14 +261,14 @@ export default function Shell({ hostRoot, home }) {
         onLayoutChanged={(layout) => { if (layout.files && layout.side) try { localStorage.setItem('homebot-split', layout.files); } catch {} }}>
         {filesShown && <ResizablePanel key="files" id="files" minSize="25%" className="split-files min-w-0">
           <Files path={path} filePath={file} hidden={hidden} theme={theme} onNavigate={navigate} onToggleHidden={()=>setHidden(h=>!h)} onSearch={openSearch} onOpened={opened} toast={showToast}
-            nav={navFor} actions={here}/>
+            nav={navFor} actions={here} onClose={side ? () => navigate({ path: null, file: '' }) : null}/>
         </ResizablePanel>}
         {filesShown && sideShown && <ResizableHandle key="divider" withHandle aria-label={term ? 'Resize files and terminal' : 'Resize files and chat'}/>}
         {sideShown && <ResizablePanel key="side" id="side" minSize="25%" className="min-w-0">
           {sid&&!chatSession&&(workspace.loaded
             ? <Empty className="chat-pane h-full"><EmptyHeader><EmptyTitle>That session is closed.</EmptyTitle></EmptyHeader><EmptyContent><Button variant="outline" onClick={()=>navigate({s:''},{replace:true})}>Back to files</Button></EmptyContent></Empty>
             : <div className="flex flex-col gap-3 p-4"><Skeleton className="h-10 w-2/3"/><Skeleton className="h-24"/></div>)}
-          {(chatSession||past)&&<ChatPane key={sid||past} session={chatSession||null} chatId={past} hostRoot={hostRoot} home={home} refresh={workspace.refresh} onReopen={reopen}
+          {(chatSession||past)&&<ChatPane key={sid||past} session={chatSession||null} chatId={past} hostRoot={hostRoot} home={home} refresh={workspace.refresh} onReopen={()=>reopen(past)}
             nav={filesShown ? null : navFor}
             onOpenSession={async(next)=>{await workspace.refresh();openChat(next);}}
             onBack={()=>navigate({s:'',chat:'',...(showFiles?{}:{path:currentFolder})})}
@@ -270,7 +277,7 @@ export default function Shell({ hostRoot, home }) {
             sessions={sessions} tabs={addTab(tabs||[],term)} onSwitch={openSession} onCloseTab={shutTab}
             nav={filesShown ? null : navFor}
             goto={goto?.session===term?goto:null} onWent={()=>setGoto(null)} onGone={()=>gone(term)} toast={showToast}
-            onShowFiles={()=>navigate({term:'',...(showFiles?{}:{path:currentFolder})})}
+            onShowFiles={()=>navigate(narrow?{path:currentFolder}:{term:'',...(showFiles?{}:{path:currentFolder})})}
             onFullWidth={showFiles&&!narrow?()=>navigate({path:null,file:''}):null}/>}
         </ResizablePanel>}
       </ResizablePanelGroup>

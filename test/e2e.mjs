@@ -177,14 +177,17 @@ try {
     await page.waitForFunction(() => document.activeElement?.matches('[data-slot=command-input]'));
     await page.keyboard.press('Escape');
   });
-  await check('phone: terminal alone, back to files, no sideways scroll', async () => {
+  await check('phone: files over the terminal, closed and reopened, no sideways scroll', async () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto(note);
+    await page.locator('.markdown-body').waitFor();
+    assert.equal(await page.locator('.xterm').count(), 0);
+    await page.getByRole('button', { name: 'Close files' }).click();
     await page.locator('.xterm').waitFor();
     assert.equal(await page.locator('.split-files').isVisible(), false);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth) <= 390);
     await page.getByRole('button', { name: 'Files', exact: true }).click();
-    await page.locator('.markdown-body').waitFor();
+    await page.locator('.split-files').waitFor();
     assert.equal(await page.locator('.xterm').count(), 0);
     await page.setViewportSize({ width: 1400, height: 860 });
   });
