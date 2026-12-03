@@ -1,15 +1,23 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
+@import "@fontsource-variable/source-sans-3";
+@import "@fontsource-variable/cascadia-code";
 
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
     --font-heading: var(--font-sans);
-    --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-    --font-mono: "Cascadia Code", "Cascadia Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --font-sans: "Source Sans 3 Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    /* Source Sans runs small: a step up from Tailwind's own sizes */
+    --text-xs: 0.8125rem;
+    --text-xs--line-height: 1.125rem;
+    --text-sm: 0.9375rem;
+    --text-sm--line-height: 1.375rem;
+    --color-bubble: var(--bubble);
+    --color-rail: var(--rail);
+    --font-mono: "Cascadia Code Variable", "Cascadia Code", "Cascadia Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     --color-link: var(--link);
-    --color-statusbar: var(--statusbar);
     --color-claude: var(--claude);
     --color-codex: var(--codex);
     --color-shell: var(--shell);
@@ -72,7 +80,7 @@
     --sidebar-accent: #e4e6f1; --sidebar-accent-foreground: #1f1f1f; --sidebar-border: #e5e5e5; --sidebar-ring: #005fb8;
     --chart-1: #005fb8; --chart-2: #0b7a68; --chart-3: #8f6200; --chart-4: #a64b2a; --chart-5: #7b3fb2;
     --syn-comment: #008000; --syn-keyword: #0000ff; --syn-control: #af00db; --syn-string: #a31515; --syn-number: #098658; --syn-function: #795e26; --syn-type: #267f99; --syn-variable: #001080;
-    --statusbar: #007acc;
+    --bubble: #e3eef8; --rail: #eeeeee;
     --radius: 0.25rem;
 }
 
@@ -90,6 +98,7 @@
     --claude: #ce9178; --codex: #4ec9b0; --shell: #89d185;
     --sidebar: #252526; --sidebar-foreground: #cccccc; --sidebar-primary: #007acc; --sidebar-primary-foreground: #ffffff;
     --sidebar-accent: #37373d; --sidebar-accent-foreground: #ffffff; --sidebar-border: #333333; --sidebar-ring: #007fd4;
+    --bubble: #2d3a46; --rail: #333333;
     --chart-1: #3794ff; --chart-2: #4ec9b0; --chart-3: #d7ba7d; --chart-4: #ce9178; --chart-5: #bd63c5;
     --syn-comment: #6a9955; --syn-keyword: #569cd6; --syn-control: #bd63c5; --syn-string: #ce9178; --syn-number: #b5cea8; --syn-function: #c8c8c8; --syn-type: #4ec9b0; --syn-variable: #9cdcfe;
 }
@@ -162,3 +171,6 @@ pre code.hljs { padding: 0; background: transparent; }
 }
 /* extra keys for touch keyboards; a mouse and keyboard don't need them */
 @media (hover: hover) and (pointer: fine) { .term-keys { display: none; } }
+
+/* on a phone the lists are a whole screen, not a drawer over part of one */
+[data-mobile="true"][data-sidebar="sidebar"] { width: 100% !important; max-width: none; }

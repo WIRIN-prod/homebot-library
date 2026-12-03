@@ -42,7 +42,9 @@ try {
     assert.equal(await status(web, '/api/app?file=1'), 401);
   });
   await signIn(web);
+  const settings = (page) => side(page).getByRole('button', { name: 'Settings', exact: true }).click();
   await check('in a browser: the menu downloads the APK', async () => {
+    await settings(web);
     const [download] = await Promise.all([web.waitForEvent('download'), side(web).getByRole('link', { name: 'Get the Android app' }).click()]);
     assert.equal(download.suggestedFilename(), 'homebot.apk');
     assert.equal(await side(web).getByText('Volume keys scroll').count(), 0);
@@ -57,6 +59,7 @@ try {
   const old = await open('0.9.0');
   await signIn(old);
   await check('an older app is offered the update', async () => {
+    await settings(old);
     await side(old).getByRole('link', { name: /^Update app to / }).waitFor();
   });
   await check('volume keys can be turned off and stay off', async () => {
@@ -64,6 +67,7 @@ try {
     await side(old).getByRole('button', { name: 'Volume keys scroll: on' }).click();
     assert.equal(await old.evaluate(() => window.told.volume), false);
     await old.reload();
+    await settings(old);
     await side(old).getByRole('button', { name: 'Volume keys scroll: off' }).waitFor();
     assert.equal(await old.evaluate(() => window.told.volume), false);
   });
@@ -75,6 +79,7 @@ try {
     await old.locator('[role=dialog]').waitFor({ state: 'detached' });
   });
   await check('a finished agent is told to the phone, once allowed', async () => {
+    await side(old).getByRole('button', { name: 'Chats', exact: true }).click();
     await side(old).getByRole('button', { name: 'Also notify me outside this tab' }).click();
     assert.equal(await old.evaluate(() => window.told.asked), 1);
     const id = await old.evaluate((cwd) => fetch('/agents/api/sessions', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ provider: 'claude', cwd }) }).then((r) => r.json()).then((r) => r.session.id), DOCS);

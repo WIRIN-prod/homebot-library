@@ -133,7 +133,7 @@ export function codexProvider(server = rpc()) {
             const { decision } = await ask({ kind: 'permission', title, detail, canAlways: true }, asking.signal);
             return { decision: { allow: 'accept', always: 'acceptForSession', deny: 'decline' }[decision] };
           };
-          if (method === 'item/commandExecution/requestApproval') return approve('Run this command?', clip(`${p.command || p.reason || ''}`, 1000));
+          if (method === 'item/commandExecution/requestApproval') return approve('Run this command?', clip(`${p.command || p.reason || ''}`));
           if (method === 'item/fileChange/requestApproval') return approve('Change these files?', seen.get(p.itemId)?.summary || p.reason || '');
           if (method === 'item/tool/requestUserInput') {
             const reply = await ask({ kind: 'question', title: 'Codex has a question', questions: p.questions.map((q) => ({ key: q.id, header: q.header, question: q.question, options: q.options || [], multiSelect: false })) }, asking.signal);

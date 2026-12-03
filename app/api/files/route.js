@@ -24,13 +24,10 @@ export async function GET(request) {
       if (!child.isDirectory() && !child.isFile()) continue;
       const kind = classify(child.name, child.isDirectory());
       if (!kind) continue;
-      let size = null;
-      let modified = null;
-      if (!child.isDirectory()) {
-        const stat = await fs.stat(path.join(target, child.name));
-        size = stat.size;
-        modified = stat.mtime.toISOString();
-      }
+      // a folder that cannot be read still gets listed, just without its date
+      const stat = await fs.stat(path.join(target, child.name)).catch((e) => { if (child.isDirectory()) return null; throw e; });
+      const size = child.isDirectory() ? null : stat.size;
+      const modified = stat?.mtime.toISOString() ?? null;
       entries.push({ name: child.name, path: path.posix.join(relative, child.name), kind, size, modified });
     }
     entries.sort((a, b) => {

@@ -28,6 +28,9 @@ const side = (page) => page.locator('[data-sidebar="sidebar"]');
 const dialog = (page) => page.locator('[data-slot=dialog-content], [data-slot=alert-dialog-content]');
 const pick = (page, name) => page.getByRole('menuitem', { name }).click();
 const act = async (page, name, what) => { await side(page).getByRole('button', { name: `Actions for ${name}` }).click(); await pick(page, what); };
+const unfold = async (page) => { const more = side(page).locator('.more-projects[aria-expanded="false"]'); if (await more.count()) await more.click(); };
+const tab = (page, name) => side(page).getByRole('button', { name, exact: true }).click();
+const row = (page, text) => side(page).locator('.chat-row', { hasText: text });
 const project = (page, name) => side(page).locator('.project', { has: page.locator('.project-name', { hasText: new RegExp(`^${name}`) }) });
 const said = (page, text) => pane(page).locator('.msg-agent', { hasText: text }).last().waitFor({ timeout: 8000 });
 const send = async (page, text) => { await pane(page).getByRole('textbox', { name: 'Message' }).fill(text); await pane(page).getByLabel('Send', { exact: true }).click(); };
@@ -66,14 +69,16 @@ try {
   });
   await check('a project opens as its files; open Claude there and approve with a button', async () => {
     await page.goto(BASE);
+    await project(page, 'a b').or(side(page).locator('.more-projects')).first().waitFor({ timeout: 8000 });
+    await unfold(page);
     await project(page, 'Notes').locator('.project-name').click();
     await page.locator('.file-card', { hasText: 'note.md' }).waitFor({ timeout: 8000 });
     await page.getByRole('button', { name: 'Open Claude here' }).click();
     await page.waitForURL(/s=s_/);
-    await project(page, 'Notes').locator('.chat-row', { hasText: 'Claude' }).waitFor({ timeout: 8000 });
+    await side(page).locator('.chat-row', { hasText: 'Claude' }).waitFor({ timeout: 8000 });
     await send(page, 'please run the tests');
     await pane(page).getByRole('button', { name: 'Allow', exact: true }).waitFor({ timeout: 8000 });
-    await project(page, 'Notes').locator('.chat-row em.blocked').waitFor({ timeout: 8000 });
+    await side(page).locator('.chat-row em.blocked').waitFor({ timeout: 8000 });
     await page.screenshot({ path: `${SHOTS}/chat-ask.png` });
     await pane(page).getByRole('button', { name: 'Allow', exact: true }).click();
     await said(page, 'All done.');
@@ -151,12 +156,10 @@ try {
     await usage.locator('.usage-window', { hasText: '5 hours' }).getByText('32% left').waitFor({ timeout: 8000 });
     const week = usage.locator('.usage-window', { hasText: 'Week' });
     await week.getByText('15% left').waitFor();
-    assert.match(await week.innerText(), /· (2d 23h|3d 0h)/);
+    assert.match(await week.innerText(), /resets in (2d 23h|3d 0h)/);
     assert.match(await week.getAttribute('title'), /^Resets in /);
-    const [card, box] = await Promise.all([usage.boundingBox(), pane(page).boundingBox()]);
-    assert.ok(card.width <= 200 && card.height <= 130 && box.x + box.width - (card.x + card.width) < 24, JSON.stringify({ card, box }));
-    // it floats: the conversation keeps the pane's full width
-    assert.ok((await pane(page).locator('[data-slot=message-scroller-viewport]').boundingBox()).width > box.width - 2);
+    const [meters, head] = await Promise.all([usage.boundingBox(), pane(page).locator('.chat-head').boundingBox()]);
+    assert.ok(meters.y >= head.y && meters.y + meters.height <= head.y + head.height + 1 && head.height <= 80, JSON.stringify({ meters, head }));
     await pane(page).getByRole('button', { name: 'Hide usage' }).click();
     await usage.waitFor({ state: 'detached' });
     await page.reload();
@@ -185,9 +188,9 @@ try {
     await dialog(page).getByRole('button', { name: 'Start session' }).click();
     await page.waitForURL(/term=shell/);
     await page.reload();
-    await project(page, 'Notes').locator('.chat-row', { hasText: 'hello codex' }).waitFor({ timeout: 8000 });
-    await project(page, 'Notes').locator('.chat-row', { hasText: 'please run the tests' }).waitFor();
-    await project(page, 'Notes').locator('.session-row', { hasText: 'shell' }).waitFor({ timeout: 8000 });
+    await side(page).locator('.chat-row', { hasText: 'hello codex' }).waitFor({ timeout: 8000 });
+    await side(page).locator('.chat-row', { hasText: 'please run the tests' }).waitFor();
+    await side(page).locator('.session-row', { hasText: 'shell' }).waitFor({ timeout: 8000 });
     await page.screenshot({ path: `${SHOTS}/projects.png` });
     await page.evaluate(() => fetch('/tmux/api/sessions/shell', { method: 'DELETE' }));
   });
@@ -199,15 +202,16 @@ try {
     assert.match(await dialog(page).innerText(), /stays in History/);
     await dialog(page).getByRole('button', { name: 'Close session' }).click();
     await side(page).locator('.chat-row', { hasText: 'second opinion' }).waitFor({ state: 'detached' });
-    await side(page).getByRole('button', { name: 'History' }).click();
+    await tab(page, 'History');
     await side(page).locator('.past-row', { hasText: 'hello codex' }).click();
+    await tab(page, 'Chats');
     await said(page, 'You said: hello codex');
     assert.equal(await pane(page).getByRole('textbox', { name: 'Message' }).count(), 0);
     await pane(page).getByRole('button', { name: 'Reopen as session' }).click();
     await page.waitForURL(/s=s_/);
     await send(page, 'and again');
     await said(page, 'You said: and again');
-    await project(page, 'Notes').locator('.chat-row', { hasText: 'hello codex' }).waitFor();
+    await side(page).locator('.chat-row', { hasText: 'hello codex' }).waitFor();
   });
   const menu = async (name) => { await pane(page).getByRole('button', { name: 'Chat options' }).click(); await page.getByRole('menuitem', { name }).click(); };
   const box = () => pane(page).getByRole('textbox', { name: 'Message' });
@@ -276,20 +280,21 @@ try {
     await dialog(page).getByRole('button', { name: 'Compact now' }).click();
     await pane(page).locator('.msg-note', { hasText: 'Conversation compacted' }).waitFor({ timeout: 8000 });
   });
-  await check('a run of steps folds into one line; code can be copied; the status bar says where', async () => {
+  await check('a run of steps folds into one line; code can be copied; the header says where', async () => {
     await send(page, 'many things');
     await said(page, 'Found it');
     const steps = pane(page).locator('.msg-steps').last();
     const toggle = steps.locator('button[aria-expanded]').first();
     await page.waitForFunction(() => [...document.querySelectorAll('.msg-steps button[aria-expanded]')].at(-1)?.getAttribute('aria-expanded') === 'false', null, { timeout: 8000 });
     await toggle.scrollIntoViewIfNeeded();
-    assert.match(await toggle.innerText(), /4 steps · Read, Grep, Bash, Edit.*1 failed/s);
+    assert.match(await toggle.innerText(), /Read a file, searched, ran a command, edited a file.*1 failed/s);
     assert.equal(await steps.locator('.msg-tool').count(), 0);
     await toggle.click();
     assert.equal(await steps.locator('.msg-tool').count(), 4);
     assert.match(await steps.locator('.msg-tool').first().innerText(), /Read README\.md/);
     await pane(page).locator('.code-block', { hasText: 'js' }).getByRole('button', { name: 'Copy code' }).waitFor();
-    await pane(page).locator('.status-bar', { hasText: 'ready' }).waitFor({ timeout: 8000 });
+    await pane(page).getByLabel('Send', { exact: true }).waitFor({ timeout: 8000 });
+    assert.ok(await pane(page).locator('.chat-head [title^="/"]').count());
   });
   await check('a subagent shows what it is doing, in the chat and in the session panel', async () => {
     await send(page, 'use a subagent');
@@ -384,7 +389,19 @@ try {
     assert.equal(await mine('quick aside').count(), 0);
     await page.screenshot({ path: `${SHOTS}/controls.png` });
   });
+  await check('a waiting chat can be allowed from the list without opening it', async () => {
+    await start();
+    await send(page, 'run it from the list');
+    const card = side(page).locator('.waiting-card', { hasText: 'wants to run a command' });
+    await card.getByText('npm test').waitFor({ timeout: 8000 });
+    await page.goto(`${BASE}/?path=`); // away from that chat
+    await card.getByRole('button', { name: 'Allow', exact: true }).click();
+    await card.waitFor({ state: 'detached', timeout: 8000 });
+    await side(page).locator('.chat-row', { hasText: 'run it from the list' }).locator('.session-open').click();
+    await said(page, 'All done.');
+  });
   await check('deleting a project keeps its sessions', async () => {
+    await unfold(page);
     await project(page, 'a b').getByRole('button', { name: 'Edit a b' }).click();
     await dialog(page).getByRole('button', { name: 'Delete project' }).click();
     await dialog(page).getByRole('button', { name: /Its sessions stay open/ }).click();
@@ -393,7 +410,7 @@ try {
   const phone = await open({ viewport: { width: 390, height: 780 }, hasTouch: true, isMobile: true });
   await login(phone);
   await check('phone: open a session from the drawer, nothing spills sideways', async () => {
-    await phone.getByLabel(/Toggle navigation/).click();
+    await side(phone).locator('.chat-row').first().waitFor({ timeout: 8000 }); // a phone starts on the list
     await phone.screenshot({ path: `${SHOTS}/projects-phone.png` });
     await side(phone).locator('.chat-row', { hasText: 'please run the tests' }).locator('.session-open').click();
     await said(phone, 'You chose Blue.');

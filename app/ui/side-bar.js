@@ -1,0 +1,84 @@
+'use client';
+
+// The way around: a rail (bottom tabs on a phone) and, beside it, the list for the tab you are on.
+import { useEffect, useRef, useState } from 'react';
+import { Blocks, Folder, History, LogOut, MessageCircle, Moon, Plus, Search, Settings, SquareTerminal, Sun, Bell, BellOff, Code2, Asterisk, FolderPlus } from 'lucide-react';
+import { cn } from 'cn';
+import { Button } from '@/components/ui/button';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { Sidebar, SidebarContent, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarRail, useSidebar } from '@/components/ui/sidebar';
+import AppMenu from './app-menu';
+
+const TABS = { chats: ['Chats', MessageCircle], files: ['Files', Folder], history: ['History', History], more: ['Settings', Settings] };
+
+// a phone starts on the lists, and they close when you go somewhere
+function Drawer({ signal }) {
+  const { setOpenMobile } = useSidebar();
+  const started = useRef(false);
+  useEffect(() => {
+    if (started.current) return setOpenMobile(false);
+    started.current = true;
+    if (!location.search && matchMedia('(max-width: 767px)').matches) setOpenMobile(true);
+  }, [signal]); // eslint-disable-line react-hooks/exhaustive-deps
+  return null;
+}
+
+function RailButton({ label, short = label, icon: Icon, active, count, className, onClick }) {
+  return <Button variant="ghost" onClick={onClick} aria-label={label} aria-current={active ? 'page' : undefined} title={label}
+    className={cn('relative h-12 w-full flex-col focus-visible:bg-sidebar-accent focus-visible:ring-0 gap-0.5 rounded-none border-0 border-l-2 border-transparent text-muted-foreground max-md:h-14 max-md:flex-1 max-md:border-t-2 max-md:border-l-0', active && 'border-l-sidebar-primary text-accent-foreground max-md:border-t-sidebar-primary', className)}>
+    <Icon className="size-5"/>
+    <span className="text-xs md:hidden" aria-hidden="true">{short}</span>
+    {count > 0 && <span className="count-pill absolute top-1.5 left-1/2 ml-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-warning px-1 text-[0.6875rem] font-bold text-background">{count}</span>}
+  </Button>;
+}
+
+export default function SideBar({ moves, waiting, chats, files, history, notify, theme, onTheme, onLock, onSearch, onCustomize, onStart, onTerminal, onProject }) {
+  const [tab, setTab] = useState('chats');
+  const row = (key, label, Icon, onClick, props) => <SidebarMenuItem key={key}><SidebarMenuButton className="h-10 rounded-none px-3.5" onClick={onClick} {...props}><Icon/><span>{label}</span></SidebarMenuButton></SidebarMenuItem>;
+  const rail = (key, extra) => <RailButton key={key} label={TABS[key][0]} icon={TABS[key][1]} active={tab === key} onClick={() => setTab(key)} {...extra}/>;
+  return <>
+    <Drawer signal={moves}/>
+    <Sidebar>
+      <div className="flex min-h-0 flex-1 max-md:flex-col-reverse">
+        <nav className="flex w-13 shrink-0 flex-col bg-rail max-md:w-full max-md:flex-row" aria-label="Sections">
+          {rail('chats', { count: waiting })}
+          {rail('files')}
+          {rail('history')}
+          <RailButton label="Customize" icon={Blocks} className="max-md:hidden" onClick={onCustomize}/>
+          {rail('more', { short: 'More', className: 'md:mt-auto' })}
+        </nav>
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <header className="flex h-12 shrink-0 items-center gap-1 pr-2 pl-3.5">
+            <h2 className="flex-1 text-lg font-bold">{TABS[tab][0]}</h2>
+            {(tab === 'chats' || tab === 'files') && <Button variant="ghost" size="icon-sm" onClick={onSearch} aria-label="Search" title="Search ( / )"><Search/></Button>}
+            {tab === 'chats' && <DropdownMenu>
+              <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm"/>} aria-label="New session" title="New session in this folder"><Plus/></DropdownMenuTrigger>
+              <DropdownMenuContent className="w-44" align="end">
+                <DropdownMenuGroup>
+                  <DropdownMenuItem onClick={() => onStart('claude')}><Asterisk/>Claude</DropdownMenuItem>
+                  <DropdownMenuItem onClick={() => onStart('codex')}><Code2/>Codex</DropdownMenuItem>
+                  <DropdownMenuItem onClick={onTerminal}><SquareTerminal/>Terminal</DropdownMenuItem>
+                  <DropdownMenuItem onClick={onProject}><FolderPlus/>New project</DropdownMenuItem>
+                </DropdownMenuGroup>
+              </DropdownMenuContent>
+            </DropdownMenu>}
+          </header>
+          <SidebarContent className="gap-1">
+            {tab === 'chats' && chats}
+            {tab === 'files' && files}
+            {tab === 'history' && history}
+            {/* always there: the Android app is told its setting when this loads */}
+            <SidebarMenu className={cn(tab !== 'more' && 'hidden')}>
+              {row('notify', notify.on ? 'Notifications: on' : 'Notifications: off', notify.on ? Bell : BellOff, notify.toggle, { 'aria-label': 'Agent notifications', 'aria-pressed': notify.on })}
+              <SidebarMenuItem className="md:hidden"><SidebarMenuButton className="h-10 rounded-none px-3.5" onClick={onCustomize}><Blocks/><span>Customize</span></SidebarMenuButton></SidebarMenuItem>
+              <AppMenu/>
+              {row('theme', theme === 'dark' ? 'Light theme' : 'Dark theme', theme === 'dark' ? Sun : Moon, onTheme)}
+              {row('lock', 'Lock library', LogOut, onLock)}
+            </SidebarMenu>
+          </SidebarContent>
+        </div>
+      </div>
+      <SidebarRail/>
+    </Sidebar>
+  </>;
+}

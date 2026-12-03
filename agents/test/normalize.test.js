@@ -51,3 +51,10 @@ test('Codex items map to the same shapes', () => {
     { id: '4', kind: 'tool', name: 'Edit files', summary: '/a, /b', files: ['/a', '/b'], status: 'running', output: '', diff: '+1\n-1' });
   assert.equal(codexItem({ type: 'reasoning', id: '5' }), null);
 });
+
+test('a permission request keeps the whole command, a step row only its start', async () => {
+  const { summarize } = await import('../claude.js');
+  const command = `echo ${'x'.repeat(900)} && rm -rf /tmp/x`;
+  assert.equal(summarize({ command }, 4000), command);
+  assert.ok(summarize({ command }).length < 320);
+});

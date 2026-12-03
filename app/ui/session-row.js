@@ -1,27 +1,54 @@
 'use client';
 
-// A chat or terminal session under its project: open it, or rename and close it from the menu.
+// A chat or terminal session in the list: open it, or rename and close it from the menu.
 import { MoreHorizontal, Pencil, X } from 'lucide-react';
 import { cn } from 'cn';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import { SidebarMenuSubButton, SidebarMenuSubItem } from '@/components/ui/sidebar';
+import { SidebarMenuButton, SidebarMenuItem } from '@/components/ui/sidebar';
 import StatusDot from './status-dot';
 
-export default function SessionRow({ name, title, active, state, icon: Icon, tone, className, onOpen, onRename, onClose, children }) {
-  return <SidebarMenuSubItem className={cn('session-row group/row flex items-center gap-1 border-l-2 border-transparent', active && 'session-current border-primary', className)}>
-    <SidebarMenuSubButton className="session-open h-auto min-w-0 flex-1 cursor-pointer py-1 text-left" isActive={active} title={title} render={<button type="button"/>} onClick={onOpen}>
-      <StatusDot state={state} role="img" aria-label={state === 'asking' ? 'Needs you' : state === 'running' ? 'Running' : 'Idle'}/>
-      <span className="min-w-0 flex-1"><span className="flex items-center gap-1.5 font-medium">{Icon && <Icon className={cn('size-3.5 shrink-0', tone)} aria-hidden="true"/>}<span className="truncate">{name}</span></span><span className="block truncate text-xs text-muted-foreground">{children}</span></span>
-    </SidebarMenuSubButton>
-    <DropdownMenu>
-      <DropdownMenuTrigger render={<Button variant="ghost" size="icon-xs" className="pointer-fine:opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 aria-expanded:opacity-100"/>} aria-label={`Actions for ${name}`}><MoreHorizontal/></DropdownMenuTrigger>
-      <DropdownMenuContent className="w-36">
-        <DropdownMenuGroup>
-          <DropdownMenuItem onClick={onRename}><Pencil/>Rename</DropdownMenuItem>
-          <DropdownMenuItem variant="destructive" onClick={onClose}><X/>Close</DropdownMenuItem>
-        </DropdownMenuGroup>
-      </DropdownMenuContent>
-    </DropdownMenu>
-  </SidebarMenuSubItem>;
+function Actions({ name, className, onRename, onClose }) {
+  return <DropdownMenu>
+    <DropdownMenuTrigger render={<Button variant="ghost" size="icon-xs" className={cn('pointer-fine:opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 aria-expanded:opacity-100', className)}/>} aria-label={`Actions for ${name}`}><MoreHorizontal/></DropdownMenuTrigger>
+    <DropdownMenuContent className="w-36">
+      <DropdownMenuGroup>
+        <DropdownMenuItem onClick={onRename}><Pencil/>Rename</DropdownMenuItem>
+        <DropdownMenuItem variant="destructive" onClick={onClose}><X/>Close</DropdownMenuItem>
+      </DropdownMenuGroup>
+    </DropdownMenuContent>
+  </DropdownMenu>;
+}
+
+// says: the state in words, for those who cannot see which group or dot it is
+export default function SessionRow({ name, title, active, state, says, icon: Icon, tone, time, className, onOpen, onRename, onClose, children }) {
+  return <SidebarMenuItem className={cn('session-row group/row relative', active && 'session-current', className)}>
+    <SidebarMenuButton className="session-open h-auto items-start gap-3 rounded-none border-l-2 border-transparent py-2 pr-3 pl-3.5 data-active:border-sidebar-primary" isActive={active} title={title} onClick={onOpen}>
+      <Icon className={cn('mt-0.5 shrink-0', tone)} aria-hidden="true"/>
+      <span className="min-w-0 flex-1">
+        <span className="flex items-baseline gap-2"><span className="min-w-0 flex-1 truncate font-semibold">{name}</span><span className="shrink-0 text-xs font-normal text-muted-foreground">{time}</span></span>
+        <span className="flex items-center gap-1.5 pr-6 text-xs text-muted-foreground">
+          {state && <StatusDot state={state} role="img" aria-label={state === 'running' ? 'Running' : 'Finished'}/>}
+          {says && <span className="sr-only">{says}</span>}
+          <span className="truncate">{children}</span>
+        </span>
+      </span>
+    </SidebarMenuButton>
+    <Actions name={name} className="absolute right-2 bottom-1.5" onRename={onRename} onClose={onClose}/>
+  </SidebarMenuItem>;
+}
+
+// a session that is waiting for you: what it asks, and the answers that can be given from the list
+export function WaitingRow({ name, title, icon: Icon, tone, says, command, className, onOpen, onRename, onClose, children }) {
+  return <SidebarMenuItem className={cn('session-row waiting-card group/row mx-2.5 flex flex-col gap-2 rounded-md border border-warning bg-warning/10 p-2.5', className)}>
+    <div className="flex items-center gap-1">
+      <SidebarMenuButton className="session-open h-auto min-w-0 flex-1 gap-3 p-0.5 font-semibold" title={title} onClick={onOpen}>
+        <Icon className={cn('shrink-0', tone)} aria-hidden="true"/><span className="truncate">{name}</span>
+      </SidebarMenuButton>
+      {onRename && <Actions name={name} onRename={onRename} onClose={onClose}/>}
+    </div>
+    <em className="blocked text-sm not-italic wrap-anywhere">{says}</em>
+    {command && <pre className="max-h-24 overflow-auto rounded-md bg-background px-2 py-1.5 font-mono text-xs whitespace-pre-wrap wrap-anywhere">{command}</pre>}
+    <div className="flex flex-wrap items-center gap-2">{children}</div>
+  </SidebarMenuItem>;
 }

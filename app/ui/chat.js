@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeHighlight from 'rehype-highlight';
-import { Bot, Check, ChevronLeft, CircleAlert, Code2, Copy, FileText, Files as FilesIcon, History, ListTodo, PanelRight, Pencil, RotateCcw, X } from 'lucide-react';
+import { ChevronLeft, Code2, Copy, FileText, Files as FilesIcon, History, ListTodo, PanelRight, Pencil, RotateCcw, X } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Attachment, AttachmentContent, AttachmentGroup, AttachmentMedia, AttachmentTitle } from '@/components/ui/attachment';
 import { Bubble, BubbleContent } from '@/components/ui/bubble';
@@ -23,6 +23,7 @@ import { Spinner } from '@/components/ui/spinner';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { Trace, TraceIcon, TraceLine, TraceTitle } from '@/components/ui/trace';
 import Composer, { setDraft } from './composer';
+import { AGENT_ICON } from './projects';
 import { ChangesSheet, ChatMenu, ContextDialog, McpDialog, RestoreDialog } from './chat-controls';
 import SessionPanel from './session-panel';
 import { AgentCard, Steps, Thinking, Tool } from './steps';
@@ -30,7 +31,7 @@ import FileDrawer from './file-drawer';
 import UsageBar from './usage';
 import { agentApi, applyEvent, eventsUrl, fileName, libraryPath, linkPaths, linkTarget, PROVIDERS, resetsIn, splitAttached, insideOf, planOf, shortened, stepSummary, tasksOf, transcript } from '../../lib/chat';
 
-const AGENTS = { claude: [Bot, 'text-claude'], codex: [Code2, 'text-codex'] };
+const AGENTS = { claude: [AGENT_ICON.claude, 'text-claude'], codex: [AGENT_ICON.codex, 'text-codex'] };
 // sending always takes you to the bottom, wherever you were reading
 function Follow({ when }) {
   const { scrollToEnd } = useMessageScroller();
@@ -69,14 +70,12 @@ function Action({ label, onClick, children }) {
   return <Button variant="ghost" size="icon-xs" className="text-muted-foreground pointer-fine:opacity-0 group-hover/msg:opacity-100 focus-visible:opacity-100" onClick={onClick} aria-label={label} title={label}>{children}</Button>;
 }
 
-function Item({ item, cwd, onFile, markdown, onEdit, onRestore, onStopTask }) {
+function Item({ item, cwd, onFile, relFor, markdown, onEdit, onRestore, onStopTask }) {
   if (item.kind === 'user') {
     const { text, files } = splitAttached(item.text);
-    return <Message className="msg-user group/msg"><MessageContent className="gap-1">
+    return <Message className="msg-user group/msg" align="end"><MessageContent className="items-end gap-1">
       {files.length > 0 && <AttachmentGroup className="max-w-full">{files.map((f) => <Attachment key={f} size="xs" title={f}><AttachmentMedia><FileText/></AttachmentMedia><AttachmentContent><AttachmentTitle>{fileName(f)}</AttachmentTitle></AttachmentContent></Attachment>)}</AttachmentGroup>}
-      <div className="flex w-full gap-2 rounded-md border border-l-2 border-l-primary bg-card px-3 py-2 text-sm leading-6">
-        <span className="font-mono font-semibold text-link select-none" aria-hidden="true">❯</span><div className="min-w-0 flex-1 whitespace-pre-wrap wrap-anywhere text-accent-foreground">{text}</div>
-      </div>
+      <Bubble align="end" variant="muted" className="max-w-[85%]"><BubbleContent className="rounded-[10px] rounded-br-sm bg-bubble! whitespace-pre-wrap wrap-anywhere text-accent-foreground">{text}</BubbleContent></Bubble>
       <div className="flex justify-end">
         <Action label="Copy message" onClick={() => copy(text)}><Copy/></Action>
         {onEdit && <Action label="Edit and resend (in a fork)" onClick={() => onEdit(item)}><Pencil/></Action>}
@@ -84,14 +83,14 @@ function Item({ item, cwd, onFile, markdown, onEdit, onRestore, onStopTask }) {
       </div>
     </MessageContent></Message>;
   }
-  if (item.kind === 'note') return <Marker className="msg-note font-mono text-xs"><MarkerContent className="whitespace-pre-wrap">{item.text}</MarkerContent></Marker>;
+  if (item.kind === 'note') return <Marker className="msg-note text-xs"><MarkerContent className="whitespace-pre-wrap">{item.text}</MarkerContent></Marker>;
   if (item.kind === 'assistant') return <Message className="msg-agent group/msg"><MessageContent className="gap-1"><Bubble variant="ghost" className="w-full"><BubbleContent className="w-full"><div className="markdown-body"><ReactMarkdown remarkPlugins={[remarkGfm, linkPaths]} rehypePlugins={[rehypeHighlight]} components={markdown}>{item.text}</ReactMarkdown></div></BubbleContent></Bubble><div className="flex"><Action label="Copy reply" onClick={() => copy(item.text)}><Copy/></Action></div></MessageContent></Message>;
   if (item.kind === 'thinking') return <Thinking item={item}/>;
   if (item.kind === 'task') return <Trace className={`msg-task ${item.status}`}>
-    <TraceLine status={TRACE[item.status]} className="font-mono text-xs"><TraceIcon className="text-claude"><ListTodo/></TraceIcon><TraceTitle><b className="font-semibold">Task</b> {item.text}{item.output && <span className="text-muted-foreground"> · {item.output}</span>}</TraceTitle></TraceLine>
+    <TraceLine status={TRACE[item.status]} className="text-xs"><TraceIcon className="text-claude"><ListTodo/></TraceIcon><TraceTitle><b className="font-semibold">Task</b> {item.text}{item.output && <span className="text-muted-foreground">: {item.output}</span>}</TraceTitle></TraceLine>
     {item.status === 'running' && onStopTask && <Button variant="outline" size="xs" className="w-fit" onClick={() => onStopTask(item)}>Stop task</Button>}
   </Trace>;
-  return <Tool item={item} cwd={cwd} onFile={onFile}/>;
+  return <Tool item={item} cwd={cwd} onFile={onFile} relFor={relFor}/>;
 }
 
 function Ask({ ask, onAnswer }) {
@@ -260,20 +259,25 @@ export default function ChatPane({ session, chatId, past, hostRoot, home, onBack
   const running = tasks.filter((t) => t.status === 'running').length;
   const canStop = session && provider === 'claude';
   const stopTask = (task) => act(`chats/${id}/control`, { action: 'stopTask', args: { task } });
+  const relFor = (file) => libraryPath(hostRoot, file, cwd);
   const draw = (item) => item.agent
     ? <AgentCard item={item} inside={inside.get(item.id) || []} draw={draw} onStop={canStop ? stopTask : null}/>
-    : <Item item={item} cwd={cwd} onFile={openFile} markdown={markdown}
+    : <Item item={item} cwd={cwd} onFile={openFile} relFor={relFor} markdown={markdown}
       onEdit={editable ? fork : null} onRestore={editable && provider === 'claude' ? setRestoring : null}
       onStopTask={canStop ? (t) => stopTask(t.task) : null}/>;
   const sessionPanel = (onClose) => <SessionPanel chatId={id} live={!!session} cwd={cwd} round={round} tasks={tasks} plan={planOf(items)} drawTask={draw} onClose={onClose}
     onReview={() => setPanel('changes')} onCompact={() => act(`chats/${id}/control`, { action: 'compact' })}/>;
 
   return <section className={`${side ? 'side-chat' : 'chat-pane'} flex size-full min-h-0 min-w-0 flex-col bg-background`} aria-label={side ? 'Side chat' : 'Chat'}>
-    {!side && <header className="flex h-12 shrink-0 items-center gap-2 border-b px-2">
+    {!side && <header className="chat-head @container flex min-h-12 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b py-1.5 pr-2 pl-3">
       {nav}
-      <Button variant="ghost" size="icon-sm" onClick={onBack} aria-label="Back to files"><ChevronLeft/></Button>
-      <AgentIcon className={`size-4 shrink-0 ${agentTone}`} aria-hidden="true"/>
-      <div className="min-w-0 flex-1 truncate text-sm font-medium">{session?.name || past?.title || 'Past chat'}</div>
+      <Button variant="ghost" size="icon-sm" className={nav ? 'max-md:hidden' : ''} onClick={onBack} aria-label="Back to files"><ChevronLeft/></Button>
+      <AgentIcon className={`size-4 shrink-0 ${agentTone}`} aria-label={PROVIDERS[provider]}/>
+      <div className="flex min-w-24 flex-1 items-baseline gap-2.5">
+        <h1 className="truncate text-base font-bold">{session?.name || past?.title || 'Past chat'}</h1>
+        <span className="min-w-0 truncate font-mono text-xs text-muted-foreground @max-xl:hidden" title={cwd}>{shortened(cwd, '')}</span>
+      </div>
+      {provider && <UsageBar provider={provider} turn={view?.state === 'idle'}/>}
       {onShowFiles && <Button variant="ghost" size="icon-sm" onClick={onShowFiles} aria-label="Show files" title="Show files beside the chat"><FilesIcon/></Button>}
       <Button variant={aside ? 'secondary' : 'ghost'} size="icon-sm" onClick={() => showPanel(!aside)} aria-pressed={aside} aria-label="Session panel" title="Tasks, plan, changes and context"><PanelRight/></Button>
       {session && <ChatMenu provider={provider} started={!!id} thinking={thinking} onThinking={showThinking} onOpen={setPanel} onFork={() => fork()} onSide={openSide} onReload={reloadSkills} onRestart={restart}/>}
@@ -282,7 +286,6 @@ export default function ChatPane({ session, chatId, past, hostRoot, home, onBack
     <div className="flex min-h-0 flex-1">
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
     <div className="relative flex min-h-0 flex-1 flex-col">
-    {!side && provider && <UsageBar provider={provider} turn={view?.state === 'idle'}/>}
     <MessageScrollerProvider autoScroll defaultScrollPosition="end">
       <Follow when={sent}/>
       <MessageScroller className="min-h-0 flex-1">
@@ -291,11 +294,10 @@ export default function ChatPane({ session, chatId, past, hostRoot, home, onBack
             {id && !view && !sending && <div className="flex flex-col gap-3"><Skeleton className="h-10 w-2/3"/><Skeleton className="h-24 w-full"/></div>}
             {!id && !sending && <Empty className="chat-empty">
               <EmptyHeader><EmptyMedia variant="icon"><AgentIcon className={agentTone}/></EmptyMedia><EmptyTitle className="wrap-anywhere">{PROVIDERS[provider]} is ready in <span className="font-mono text-link">{libraryPath(hostRoot, cwd) || cwd}</span></EmptyTitle></EmptyHeader>
-              {session && !side && <EmptyContent className="gap-1.5">{STARTERS.map((text) => <Button key={text} variant="outline" size="sm" className="starter h-auto w-full justify-start py-2 text-left font-mono text-xs whitespace-normal" onClick={() => setRestore({ messages: [text] })}><span className="text-link" aria-hidden="true">❯</span>{text}</Button>)}</EmptyContent>}
+              {session && !side && <EmptyContent className="gap-1.5">{STARTERS.map((text) => <Button key={text} variant="outline" size="sm" className="starter h-auto w-full justify-start py-2 text-left whitespace-normal" onClick={() => setRestore({ messages: [text] })}>{text}</Button>)}</EmptyContent>}
             </Empty>}
             {rows.map((row, at) => <MessageScrollerItem key={row.id} messageId={row.id}>
-              {row.reply && <div className={`msg-who mb-2 flex items-center gap-1.5 font-mono text-xs font-semibold ${agentTone}`}><AgentIcon className="size-3.5" aria-hidden="true"/>{PROVIDERS[provider]}</div>}
-              {row.steps ? <Steps items={row.steps} live={working && at === rows.length - 1} summary={stepSummary(row.steps)}>{row.steps.map((item) => <div key={item.id}>{draw(item)}</div>)}</Steps> : draw(row.item)}
+              {row.steps ? <Steps items={row.steps} live={working && at === rows.length - 1} summary={stepSummary(row.steps)} onFile={openFile} relFor={relFor}>{row.steps.map((item) => <div key={item.id}>{draw(item)}</div>)}</Steps> : draw(row.item)}
             </MessageScrollerItem>)}
             {sending && <MessageScrollerItem key="sending" messageId="sending"><Item item={{ kind: 'user', text: sending }}/></MessageScrollerItem>}
             {(sending || view?.state === 'working') && !view?.asks.length && <Marker className="msg-working" role="status"><MarkerIcon><Spinner/></MarkerIcon><MarkerContent className="shimmer">Working</MarkerContent></Marker>}
@@ -315,7 +317,7 @@ export default function ChatPane({ session, chatId, past, hostRoot, home, onBack
           <Button size="sm" variant="outline" onClick={() => resume('cancel')}>Don’t continue</Button>
         </div>
       </Alert>}
-      {notice && <Marker className="font-mono text-xs" role="status"><MarkerContent>{notice}</MarkerContent></Marker>}
+      {notice && <Marker className="text-xs" role="status"><MarkerContent>{notice}</MarkerContent></Marker>}
       {error && <Alert variant="destructive" className="chat-error"><AlertDescription>{error}</AlertDescription></Alert>}
       {view?.queue?.map((q) => <div key={q.id} className="queued flex items-center gap-2 rounded-lg border border-dashed px-3 py-1 text-sm">
         <span className="shrink-0 text-xs text-muted-foreground">Next</span><span className="min-w-0 flex-1 truncate">{splitAttached(q.text).text}</span>
@@ -323,7 +325,10 @@ export default function ChatPane({ session, chatId, past, hostRoot, home, onBack
       </div>)}
       {session ? <Composer session={current} provider={provider} cwd={cwd} catalog={catalog} busy={working} canStop={!!id && !restarting} restore={restore}
           onSend={send} onStop={stop} onChange={change}
-          extra={{ side }}/>
+          extra={{ side, info: !side && <>
+            {percent !== null && <button type="button" className="context-meter shrink-0 cursor-pointer text-xs text-muted-foreground hover:underline" onClick={() => setPanel('context')} aria-label={`Context ${percent}% used`}>{percent}% context</button>}
+            {running > 0 && <button type="button" className="tasks-running shrink-0 cursor-pointer text-xs text-link hover:underline" onClick={() => showPanel(true)}>{running} {running === 1 ? 'task' : 'tasks'} running</button>}
+          </> }}/>
         : <Button variant="outline" className="self-center" onClick={onReopen}><RotateCcw data-icon="inline-start"/>Reopen as session</Button>}
     </div>
     </div>
@@ -335,13 +340,6 @@ export default function ChatPane({ session, chatId, past, hostRoot, home, onBack
         <div className="flex min-h-0 flex-1 flex-col">{aside && sessionPanel(null)}</div>
       </SheetContent>
     </Sheet>}
-    {!side && <footer className="status-bar flex h-6 shrink-0 items-center gap-3 bg-statusbar px-3 font-mono text-[0.6875rem] text-white">
-      <span className="flex shrink-0 items-center gap-1.5 font-semibold" role="status">{view?.asks.length ? <CircleAlert className="size-3"/> : working ? <Spinner className="size-3"/> : <Check className="size-3"/>}{view?.asks.length ? 'needs you' : working ? 'working' : session ? 'ready' : 'past chat'}</span>
-      <span className="min-w-0 flex-1 truncate" title={cwd}>{shortened(cwd, '')}</span>
-      {running > 0 && <button type="button" className="tasks-running shrink-0 cursor-pointer hover:underline" onClick={() => showPanel(true)}>{running} {running === 1 ? 'task' : 'tasks'} running</button>}
-      {percent !== null && <button type="button" className="context-meter shrink-0 cursor-pointer hover:underline" onClick={() => setPanel('context')} aria-label={`Context ${percent}% used`}>context {percent}%</button>}
-      <span className="shrink-0">{PROVIDERS[provider]}</span>
-    </footer>}
     <FileDrawer target={peek} onClose={() => setPeek(null)}/>
     {session && !side && <>
       <ContextDialog chatId={id} open={panel === 'context'} onClose={() => setPanel('')}/>

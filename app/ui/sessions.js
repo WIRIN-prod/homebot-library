@@ -8,7 +8,7 @@ import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import SessionRow from './session-row';
+import SessionRow, { WaitingRow } from './session-row';
 import { Problem, ProjectSelect, useLast } from './forms';
 import { tmux } from '../../lib/terminal/api';
 import { wantsHiddenUpdates } from './agents';
@@ -31,17 +31,26 @@ export function useSessions() {
 
 const folderName = (cwd = '') => cwd.split('/').filter(Boolean).pop() || '/';
 
+// which group of the list a terminal belongs in, and the agent inside it that says so
+export function terminalState(s) {
+  const agents = listAgents([s]); // an agent inside says more than the program name
+  const agent = agents.find((a) => a.state === 'blocked') || agents[0];
+  const group = agent?.state === 'blocked' ? 'needs' : agent?.state === 'working' || s.windows.some((w) => w.running) ? 'working' : 'quiet';
+  return { agent, group };
+}
+
 export function SessionList({ sessions, active, onOpen, onGo, onRename, onClose }) {
   const list = [...sessions].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true })); // a stable order
   return list.map((s) => {
     const win = s.windows.find((w) => w.active) || s.windows[0];
-    const asking = s.windows.some((w) => w.prompt), running = s.windows.some((w) => w.running);
-    // an agent inside says more than the program name; one that is asking is where a tap goes
-    const agents = listAgents([s]);
-    const agent = agents.find((a) => a.state === 'blocked') || agents[0];
-    return <SessionRow key={s.name} name={s.name} icon={SquareTerminal} tone="text-shell!" active={active === s.name} state={asking ? 'asking' : running ? 'running' : agent?.state === 'done' ? 'finished' : ''}
-      onOpen={() => (agent?.state === 'blocked' && onGo ? onGo(agent) : onOpen(s.name))} onRename={() => onRename(s.name)} onClose={() => onClose(s.name)}>
-      {agent ? <>{agent.agent} · <em className={`not-italic ${agent.state === 'blocked' ? 'blocked font-medium text-warning' : ''}`}>{STATE_LABEL[agent.state]}</em>{agent.line && ` · ${agent.line}`}</> : win?.running ? win.cmd : `Terminal · ${folderName(win?.cwd)}`}
+    const { agent, group } = terminalState(s);
+    const said = agent && `${agent.agent} ${agent.state === 'blocked' ? 'needs you' : agent.state === 'done' ? 'is done' : `is ${STATE_LABEL[agent.state]}`}`;
+    const open = () => (group === 'needs' && onGo ? onGo(agent) : onOpen(s.name)); // a tap goes to the one that is asking
+    const common = { key: s.name, name: s.name, icon: SquareTerminal, tone: 'text-shell!', onOpen: open, onRename: () => onRename(s), onClose: () => onClose(s) };
+    if (group === 'needs') return <WaitingRow {...common} says={said} command={agent.line}><Button size="sm" variant="outline" onClick={open}>Open terminal</Button></WaitingRow>;
+    return <SessionRow {...common} active={active === s.name} state={group === 'working' ? 'running' : agent?.state === 'done' ? 'finished' : ''}>
+      {agent ? agent.line || said : win?.running ? win.cmd : `Terminal in ${folderName(win?.cwd)}`}
+      {agent?.line && <span className="sr-only"> {said}</span>}
     </SessionRow>;
   });
 }

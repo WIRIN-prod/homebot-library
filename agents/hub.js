@@ -3,6 +3,7 @@ import { fail } from './check.js';
 
 const KEEP = 400; // items sent to a screen
 const KEEP_INSIDE = 200; // and of each subagent's own
+const ASK_IN_LIST = 500; // a longer request is only answered in the chat, where all of it shows
 
 // the newest of the conversation, each with what its subagents did
 function recent(items) {
@@ -211,7 +212,8 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       if (!chat) return { state: done.has(key) ? 'done' : 'idle', line: '' };
       const asking = chat.asks.values().next().value?.ask;
       const last = [...chat.items.values()].findLast((i) => (i.kind === 'assistant' || i.kind === 'note') && i.text && !i.parent);
-      return { state: asking ? 'needs' : chat.working ? 'working' : done.has(key) ? 'done' : 'idle', line: (asking?.questions?.[0]?.question || asking?.detail || last?.text.replace(/[*_`#>\[\]]+/g, '') || '').slice(0, 140) };
+      const ask = asking && (({ id, kind, title, detail = '' }) => ({ id, kind, title, ...(detail.length > ASK_IN_LIST ? { long: true } : { detail }) }))(asking);
+      return { state: asking ? 'needs' : chat.working ? 'working' : done.has(key) ? 'done' : 'idle', line: (asking?.questions?.[0]?.question || asking?.detail || last?.text.replace(/[*_`#>\[\]]+/g, '') || '').slice(0, 140), updated: chat.updated, ...(ask ? { ask } : {}) };
     },
     release(key) {
       const chat = live.get(key);

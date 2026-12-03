@@ -7,7 +7,7 @@ import { fingerprint } from './config.js';
 
 export const clip = (s, n = 4000) => (s.length > n ? `${s.slice(0, n)}\n… (cut)` : s);
 const textOf = (content) => (typeof content === 'string' ? content : (content || []).map((c) => c.text || '').join('\n'));
-export const summarize = (input = {}) => clip(String(input.command || input.file_path || input.notebook_path || input.path || input.pattern || input.url || input.query || input.description || JSON.stringify(input)), 300);
+export const summarize = (input = {}, n = 300) => clip(String(input.command || input.file_path || input.notebook_path || input.path || input.pattern || input.url || input.query || input.description || JSON.stringify(input)), n);
 const PERMISSION = { ask: 'default', edits: 'acceptEdits', read: 'plan', auto: 'auto' };
 const IMAGES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp' };
 // what the model can look at directly; every file's path is also in the message text
@@ -218,7 +218,7 @@ export function claudeProvider(sdk, { home = os.homedir() } = {}) {
           return { behavior: 'allow', updatedInput: { ...args, answers: Object.fromEntries(Object.entries(reply.answers || {}).map(([k, v]) => [k, v.join(', ')])) } };
         }
         const plan = name === 'ExitPlanMode';
-        const reply = await ask({ kind: 'permission', title: plan ? 'Go ahead with this plan?' : `Allow ${name}?`, detail: plan ? clip(args.plan || '') : summarize(args), canAlways: !!suggestions?.length }, signal);
+        const reply = await ask({ kind: 'permission', title: plan ? 'Go ahead with this plan?' : `Allow ${name}?`, detail: plan ? clip(args.plan || '') : summarize(args, 4000), canAlways: !!suggestions?.length }, signal);
         if (reply.decision === 'deny') return { behavior: 'deny', message: 'The user said no.' };
         return { behavior: 'allow', updatedInput: args, ...(reply.decision === 'always' && suggestions ? { updatedPermissions: suggestions } : {}) };
       }

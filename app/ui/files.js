@@ -6,14 +6,13 @@ import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeHighlight from 'rehype-highlight';
 import hljs from 'highlight.js';
-import { ArrowDownToLine, ArrowLeft, Copy, FileCode2, FileImage, File, FileText, Folder, FolderOpen, Search } from 'lucide-react';
+import { ArrowDownToLine, Copy, FileCode2, FileImage, File, FileText, Folder, FolderOpen, Search } from 'lucide-react';
 import { Alert, AlertAction, AlertDescription } from '@/components/ui/alert';
 import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from '@/components/ui/breadcrumb';
 import { Button } from '@/components/ui/button';
 import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty';
 import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/input-group';
-import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle } from '@/components/ui/item';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Toggle } from '@/components/ui/toggle';
@@ -29,6 +28,12 @@ function niceBytes(value) {
   const units = ['KB','MB','GB']; let size = value / 1024, i = 0;
   while (size >= 1024 && i < units.length - 1) { size /= 1024; i += 1; }
   return `${size.toFixed(size < 10 ? 1 : 0)} ${units[i]}`;
+}
+function changed(value) {
+  if (!value) return '—';
+  const at = new Date(value), now = new Date();
+  if (at.toDateString() === now.toDateString()) return `Today ${at.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}`;
+  return at.toLocaleDateString(undefined, { day: 'numeric', month: 'short', ...(at.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }) });
 }
 function ext(name) { const i = name.lastIndexOf('.'); return i > 0 ? name.slice(i).toLowerCase() : name.toLowerCase(); }
 export function parentOf(value) { const i=value.lastIndexOf('/'); return i<0?'':value.slice(0,i); }
@@ -133,7 +138,7 @@ function Preview({ file, onOpenFile, theme }) {
   }}>{file.content}</ReactMarkdown></div>;
 }
 
-const GRID = 'grid grid-cols-1 gap-2 @lg:grid-cols-2 @3xl:grid-cols-3 @5xl:grid-cols-4';
+const CELL = 'px-2 py-2 whitespace-nowrap text-muted-foreground @max-lg:hidden';
 const BROWSER_VIEWED = ['.pdf','.mp4','.m4v','.webm','.mov','.ogv','.mp3','.m4a','.wav','.ogg','.oga','.flac','.aac','.opus','.html','.htm','.docx','.xlsx','.pptx'];
 
 async function list(path, hidden) {
@@ -180,7 +185,6 @@ export default function Files({ path: folderPath, filePath, hidden, theme, onNav
   const openLinked = (target, folder = false) => onNavigate(folder ? { path: target } : { file: target });
   function downloadCurrent() { if(!file)return;const a=document.createElement('a');a.href=`/api/raw?path=${encodeURIComponent(file.path)}&download=1`;a.download=file.name;a.click(); }
 
-  const up = parentOf(path);
   return <div className="flex size-full min-h-0 min-w-0 flex-col bg-background">
     <header className="@container flex min-h-12 shrink-0 flex-wrap items-center gap-2 border-b px-2 py-1.5">
       {nav}
@@ -191,6 +195,7 @@ export default function Files({ path: folderPath, filePath, hidden, theme, onNav
           {file&&<><BreadcrumbSeparator/><BreadcrumbItem className="shrink-0"><BreadcrumbPage>{file.name}</BreadcrumbPage></BreadcrumbItem></>}
         </BreadcrumbList>
       </Breadcrumb>
+      {!file && <InputGroup className="order-last w-full @3xl:order-none @3xl:w-56"><InputGroupInput placeholder="Filter this folder" aria-label="Filter this folder" value={filter} onChange={e=>setFilter(e.target.value)}/><InputGroupAddon><Search/></InputGroupAddon></InputGroup>}
       <div className="flex items-center gap-1">
         {actions?.(path)}
         <Toggle size="sm" pressed={hidden} onPressedChange={onToggleHidden} aria-label="Hidden files" title="Toggle hidden files">.*</Toggle>
@@ -198,20 +203,20 @@ export default function Files({ path: folderPath, filePath, hidden, theme, onNav
     </header>
 
     <div className="min-h-0 flex-1 overflow-auto">
-      {!file?<section className="@container mx-auto flex w-full max-w-6xl flex-col gap-4 p-4">
-        <div className="flex flex-wrap items-center gap-2">
-          {path&&<Button variant="ghost" size="icon-sm" onClick={()=>onNavigate({path:up})} aria-label={`Back to ${up||'Library'}`} title={`Back to ${up||'Library'}`}><ArrowLeft/></Button>}
-          <div className="min-w-0 flex-1"><h1 className="truncate text-lg font-semibold tracking-tight">{path?path.split('/').at(-1):'Library'}</h1><p className="text-sm text-muted-foreground">{entries.length} items · read-only</p></div>
-          <InputGroup className="w-full @md:w-64"><InputGroupInput placeholder="Filter this folder…" aria-label="Filter this folder" value={filter} onChange={e=>setFilter(e.target.value)}/><InputGroupAddon><Search/></InputGroupAddon></InputGroup>
-        </div>
-        {error&&<Alert variant="destructive"><AlertDescription>{error}</AlertDescription><AlertAction><Button variant="outline" size="xs" onClick={()=>setAttempt((n)=>n+1)}>Try again</Button></AlertAction></Alert>}
-        {loading?<div className={GRID}>{Array.from({length:8},(_,i)=><Skeleton className="h-16" key={i}/>)}</div>:filteredEntries.length?<div className={`file-grid ${GRID}`}>{filteredEntries.map(item=>{
-          const Icon=item.kind==='folder'?Folder:(FILE_ICON[item.kind]||FileText);
-          return <Item key={item.path} variant="outline" size="sm" className="file-card cursor-pointer flex-nowrap text-left hover:bg-muted" render={<button type="button" onClick={()=>onNavigate(item.kind==='folder'?{path:item.path}:{file:item.path})}/>}>
-            <ItemMedia variant="icon"><Icon/></ItemMedia>
-            <ItemContent className="min-w-0"><ItemTitle className="block w-full truncate" title={item.name}>{item.name}</ItemTitle><ItemDescription>{item.kind==='folder'?'Folder':`${ext(item.name).replace('.','').toUpperCase()||'TEXT'} · ${niceBytes(item.size)}`}</ItemDescription></ItemContent>
-          </Item>;
-        })}</div>:!error&&<Empty className="border">
+      {!file?<section className="@container flex w-full flex-col">
+        {error&&<Alert variant="destructive" className="m-3 w-auto"><AlertDescription>{error}</AlertDescription><AlertAction><Button variant="outline" size="xs" onClick={()=>setAttempt((n)=>n+1)}>Try again</Button></AlertAction></Alert>}
+        {loading?<div className="flex flex-col gap-2 p-3">{Array.from({length:8},(_,i)=><Skeleton className="h-8" key={i}/>)}</div>:filteredEntries.length?<table className="file-grid w-full table-fixed text-sm">
+          <thead className="border-b text-left text-xs text-muted-foreground"><tr><th className="py-2 pr-2 pl-4 font-semibold">Name</th><th className="w-24 px-2 py-2 font-semibold @max-lg:hidden">Size</th><th className="w-36 px-2 py-2 font-semibold @max-lg:hidden">Changed</th></tr></thead>
+          <tbody>{filteredEntries.map(item=>{
+            const Icon=item.kind==='folder'?Folder:(FILE_ICON[item.kind]||FileText);
+            return <tr key={item.path} className="file-card cursor-pointer border-b hover:bg-accent" onClick={()=>onNavigate(item.kind==='folder'?{path:item.path}:{file:item.path})}>
+              {/* the button is for the keyboard; a click anywhere in the row reaches the same handler */}
+              <td className="py-2 pr-2 pl-4 @max-lg:py-3"><button type="button" className="flex w-full cursor-pointer items-center gap-2.5 text-left"><Icon className="size-4 shrink-0" aria-hidden="true"/><span className="truncate" title={item.name}>{item.name}</span></button></td>
+              <td className={CELL}>{niceBytes(item.size)}</td>
+              <td className={CELL}>{changed(item.modified)}</td>
+            </tr>;
+          })}</tbody>
+        </table>:!error&&<Empty className="m-3 border">
           <EmptyHeader><EmptyMedia variant="icon"><FolderOpen/></EmptyMedia><EmptyTitle>{filter?'Nothing matches that filter':'This folder is empty'}</EmptyTitle><EmptyDescription>{filter?'Try a shorter name or clear the filter.':'There is nothing to preview here.'}</EmptyDescription></EmptyHeader>
           <EmptyContent>{filter?<Button variant="outline" size="sm" onClick={()=>setFilter('')}>Clear filter</Button>:<Button variant="outline" size="sm" onClick={onSearch}><Search data-icon="inline-start"/>Search files</Button>}</EmptyContent>
         </Empty>}
