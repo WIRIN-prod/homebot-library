@@ -215,6 +215,7 @@ try {
     const steps = pane(page).locator('.msg-steps').last();
     const toggle = steps.locator('button[aria-expanded]').first();
     await page.waitForFunction(() => [...document.querySelectorAll('.msg-steps button[aria-expanded]')].at(-1)?.getAttribute('aria-expanded') === 'false', null, { timeout: 8000 });
+    await toggle.scrollIntoViewIfNeeded();
     assert.match(await toggle.innerText(), /4 steps · Read, Grep, Bash, Edit.*1 failed/s);
     assert.equal(await steps.locator('.msg-tool').count(), 0);
     await toggle.click();

@@ -239,7 +239,7 @@ export default function ChatPane({ session, chatId, past, hostRoot, onOpenFile, 
     <MessageScrollerProvider autoScroll>
       <MessageScroller className="min-h-0 flex-1">
         <MessageScrollerViewport>
-          <MessageScrollerContent className="mx-auto w-full max-w-3xl p-4">
+          <MessageScrollerContent className="mx-auto w-full max-w-[calc(50%+24rem)] p-4">
             {id && !view && !sending && <div className="flex flex-col gap-3"><Skeleton className="h-10 w-2/3"/><Skeleton className="h-24 w-full"/></div>}
             {!id && !sending && <Empty className="chat-empty">
               <EmptyHeader><EmptyMedia variant="icon"><AgentIcon className={agentTone}/></EmptyMedia><EmptyTitle className="wrap-anywhere">{PROVIDERS[provider]} is ready in <span className="font-mono text-link">{libraryPath(hostRoot, cwd) || cwd}</span></EmptyTitle></EmptyHeader>
@@ -257,7 +257,7 @@ export default function ChatPane({ session, chatId, past, hostRoot, onOpenFile, 
         <MessageScrollerButton/>
       </MessageScroller>
     </MessageScrollerProvider>
-    <div className="mx-auto flex w-full max-w-3xl shrink-0 flex-col gap-2 p-3 pt-0">
+    <div className="mx-auto flex w-full max-w-[calc(50%+24rem)] shrink-0 flex-col gap-2 p-3 pt-0">
       {view?.asks.map((ask) => <Ask key={ask.id} ask={ask} onAnswer={(reply) => act(`chats/${id}/answer`, { askId: ask.id, ...reply })}/>)}
       {error && <Alert variant="destructive" className="chat-error"><AlertDescription>{error}</AlertDescription></Alert>}
       {view?.queue?.map((q) => <div key={q.id} className="queued flex items-center gap-2 rounded-lg border border-dashed px-3 py-1 text-sm">
