@@ -129,6 +129,8 @@ pre code.hljs { padding: 0; background: transparent; }
   .markdown-body ol { @apply list-decimal pl-6; }
   .markdown-body li { @apply my-1; }
   .markdown-body a, .markdown-body .msg-link { @apply cursor-pointer font-medium text-link underline-offset-4 hover:underline; }
+  .markdown-body a > code, .markdown-body .msg-link > code { @apply underline underline-offset-4; }
+  .markdown-body .msg-link { @apply inline text-left wrap-anywhere; }
   .markdown-body blockquote { @apply border-l-2 pl-4 text-muted-foreground italic; }
   .markdown-body hr { @apply my-6; }
   .markdown-body img { @apply mx-auto my-4 max-h-[660px] max-w-full rounded-lg border object-contain; }

@@ -56,7 +56,7 @@ function useNarrow() {
   return narrow;
 }
 
-export default function Shell({ hostRoot }) {
+export default function Shell({ hostRoot, home }) {
   const router = useRouter();
   const [route, setRoute] = useState(null);
   const [rootEntries, setRootEntries] = useState(null);
@@ -277,10 +277,10 @@ export default function Shell({ hostRoot }) {
           {sid&&!chatSession&&(workspace.loaded
             ? <Empty className="chat-pane h-full"><EmptyHeader><EmptyTitle>That session is closed.</EmptyTitle></EmptyHeader><EmptyContent><Button variant="outline" onClick={()=>navigate({s:''},{replace:true})}>Back to files</Button></EmptyContent></Empty>
             : <div className="flex flex-col gap-3 p-4"><Skeleton className="h-10 w-2/3"/><Skeleton className="h-24"/></div>)}
-          {(chatSession||past)&&<ChatPane key={sid||past} session={chatSession||null} chatId={past} hostRoot={hostRoot} refresh={workspace.refresh} onReopen={reopen}
+          {(chatSession||past)&&<ChatPane key={sid||past} session={chatSession||null} chatId={past} hostRoot={hostRoot} home={home} refresh={workspace.refresh} onReopen={reopen}
             nav={filesShown ? null : navFor}
             onOpenSession={async(next)=>{await workspace.refresh();openChat(next);}}
-            onOpenFile={(rel)=>navigate({file:rel})} onBack={()=>navigate({s:'',chat:'',...(showFiles?{}:{path:currentFolder})})}
+            onBack={()=>navigate({s:'',chat:'',...(showFiles?{}:{path:currentFolder})})}
             onShowFiles={showFiles?null:()=>navigate({path:(chatSession&&relOf(hostRoot,chatSession.cwd))||''})}/>}
           {term&&<TerminalPane key={term} session={term} data={sessions.find((s)=>s.name===term)||null} refresh={refresh}
             sessions={sessions} tabs={addTab(tabs||[],term)} onSwitch={openSession} onCloseTab={shutTab}

@@ -149,7 +149,7 @@ export default function Files({ path: folderPath, filePath, hidden, theme, onNav
   const [sourceMode, setSourceMode] = useState(false);
   const [filter, setFilter] = useState('');
   const [attempt, setAttempt] = useState(0);
-  const path = filePath ? parentOf(filePath) : folderPath;
+  const path = filePath ? parentOf(filePath.replace(/\/$/, '')) : folderPath;
 
   useEffect(() => {
     let stale = false;
@@ -157,8 +157,10 @@ export default function Files({ path: folderPath, filePath, hidden, theme, onNav
     (async () => {
       const entries = await list(path, hidden);
       if (!filePath) return { entries, file: null };
-      const meta = entries.find((entry) => entry.path === filePath);
-      if (!meta || meta.kind === 'folder') throw new Error('Could not find this file.');
+      const wanted = filePath.replace(/\/$/, '');
+      const meta = entries.find((entry) => entry.path === wanted);
+      if (meta?.kind === 'folder') { onNavigate({ path: wanted }); return { entries, file: null }; } // a link that turned out to be a folder
+      if (!meta) throw new Error('Could not find this file.');
       let file = { ...meta, content: '' };
       if (meta.kind !== 'image' && !BROWSER_VIEWED.includes(ext(filePath)) && ['markdown','code'].includes(meta.kind)) {
         const response = await fetch(fileUrl(filePath), { cache: 'no-store' });
