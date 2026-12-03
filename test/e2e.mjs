@@ -85,7 +85,9 @@ try {
   });
   await check('sidebar lists sessions beside files', async () => {
     await page.goto(BASE);
+    await side().getByRole('button', { name: 'Files', exact: true }).click();
     await side().getByRole('button', { name: /All files/ }).waitFor();
+    await side().getByRole('button', { name: 'Chats', exact: true }).click();
     await side().getByRole('button', { name: 'New project' }).first().waitFor();
     await row('e2e').locator('.session-open').click();
     await page.locator('.xterm').waitFor();
@@ -95,7 +97,7 @@ try {
   });
   await check('new, rename and close a session', async () => {
     await api('/tmux/api/sessions/made', 'DELETE'); await api('/tmux/api/sessions/renamed', 'DELETE');
-    await side().getByRole('button', { name: 'New in No project' }).click();
+    await side().getByRole('button', { name: 'New session' }).click();
     await pick('Terminal');
     const dialog = modal();
     await dialog.getByLabel('Name').fill('made');
@@ -293,15 +295,19 @@ try {
   await check('notifications can be turned off', async () => {
     await api('/tmux/api/sessions/bot', 'DELETE');
     await page.goto(`${BASE}/?term=e2e`);
+    const tab = (name) => side().getByRole('button', { name, exact: true }).click();
     const bell = page.getByRole('button', { name: 'Agent notifications' });
+    await tab('Settings');
     await bell.click();
     assert.equal(await bell.getAttribute('aria-pressed'), 'false');
+    await tab('Chats');
     await api('/tmux/api/sessions', 'POST', { name: 'bot', cwd: DOCS, cmd: './claude' });
     await agents().filter({ hasText: 'working' }).waitFor({ timeout: 10000 });
     await enter('bot');
     await agents().filter({ hasText: 'needs you' }).waitFor({ timeout: 12000 });
     await page.waitForTimeout(1500);
     assert.equal(await page.locator('.notice').count(), 0);
+    await tab('Settings');
     await bell.click();
     assert.equal(await bell.getAttribute('aria-pressed'), 'true');
   });

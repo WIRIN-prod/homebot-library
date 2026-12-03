@@ -112,3 +112,30 @@ test('bad input is refused', async (t) => {
   await assert.rejects(ws.send(s.id, { text: 'again' }), /still/);
   await first;
 });
+
+test('a session that needs you says what it is asking, so the list can answer it', async (t) => {
+  const { ws, hub } = setup(t);
+  const s = ws.createSession({ provider: 'claude', cwd: os.tmpdir() });
+  const { chat } = await ws.send(s.id, { text: 'please run the tests' });
+  await wait();
+  const [row] = ws.view().sessions;
+  assert.equal(row.state, 'needs');
+  assert.deepEqual(row.ask, { id: row.ask.id, kind: 'permission', title: 'Allow Bash?', detail: 'npm test' });
+  assert.ok(row.updated > 0);
+  hub.answer(chat, row.ask.id, { decision: 'allow' });
+  await wait();
+  assert.equal(ws.view().sessions[0].ask, undefined);
+});
+
+test('a request too long to show in the list cannot be allowed from it', async (t) => {
+  const fake = fakeProvider('claude');
+  const long = `rm ${'x'.repeat(600)}`;
+  const providers = { claude: { ...fake, open: async (o) => fake.open({ ...o, ask: (a, signal) => o.ask({ ...a, detail: long }, signal) }) } };
+  const { ws } = setup(t, { providers });
+  const s = ws.createSession({ provider: 'claude', cwd: os.tmpdir() });
+  await ws.send(s.id, { text: 'please run the tests' });
+  await wait();
+  const { ask } = ws.view().sessions[0];
+  assert.equal(ask.detail, undefined);
+  assert.equal(ask.long, true);
+});

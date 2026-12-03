@@ -2,7 +2,7 @@
 
 // Where you write: text, files, / commands, @ files, model, effort and permissions.
 import { useEffect, useRef, useState } from 'react';
-import { ArrowUp, ChevronDown, FileText, Plus, Square, X } from 'lucide-react';
+import { ArrowUp, ChevronDown, FileText, Square, X, Paperclip } from 'lucide-react';
 import { cn } from 'cn';
 import { Attachment, AttachmentAction, AttachmentActions, AttachmentContent, AttachmentGroup, AttachmentMedia, AttachmentTitle } from '@/components/ui/attachment';
 import { Button } from '@/components/ui/button';
@@ -10,7 +10,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuLabel
 import { InputGroup, InputGroupAddon, InputGroupButton, InputGroupTextarea } from '@/components/ui/input-group';
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Spinner } from '@/components/ui/spinner';
-import { agentApi, fileName, modesFor, splitAttached, uploadFile } from '../../lib/chat';
+import { agentApi, fileName, modesFor, PROVIDERS, splitAttached, uploadFile } from '../../lib/chat';
 
 const draftKey = (id) => `homebot-draft-${id}`;
 // what to put in a session's box when it next opens (editing an earlier message)
@@ -148,14 +148,14 @@ export default function Composer({ session, provider, cwd, catalog, busy, canSto
       </Attachment>)}
     </AttachmentGroup>}
     <InputGroup className="bg-secondary has-disabled:bg-secondary has-disabled:opacity-100 dark:bg-secondary">
-      <InputGroupTextarea ref={box} value={text} rows={1} className="max-h-48" aria-label="Message" autoFocus={!session.chat} placeholder={busy ? 'Next message…' : 'Message…  / commands, @ files'}
+      <InputGroupTextarea ref={box} value={text} rows={1} className="max-h-48" aria-label="Message" autoFocus={!session.chat} placeholder={busy ? 'Next message…' : `Message ${PROVIDERS[provider]}…  / commands, @ files`}
         onChange={(e) => { setText(e.target.value); setCaret(e.target.selectionStart); setDismissed(''); }}
         onSelect={(e) => setCaret(e.target.selectionStart)}
         onPaste={(e) => { if (e.clipboardData.files.length) { e.preventDefault(); attach(e.clipboardData.files); } }}
         onKeyDown={keys}/>
       <InputGroupAddon align="block-end" className="min-w-0 gap-1">
         <input ref={input} type="file" multiple hidden onChange={(e) => { attach(e.target.files); e.target.value = ''; }}/>
-        <InputGroupButton size="icon-sm" onClick={() => input.current.click()} aria-label="Attach files" title="Attach files or images"><Plus/></InputGroupButton>
+        <InputGroupButton size="icon-sm" onClick={() => input.current.click()} aria-label="Attach files" title="Attach files or images"><Paperclip/></InputGroupButton>
         {!extra?.side && <>
           <Select value={session.mode} onValueChange={(mode) => onChange({ mode })} items={modes.map(([value, label]) => ({ value, label }))}>
             <SelectTrigger size="sm" className="min-w-0 shrink" aria-label="Permissions" title="Applies from your next message"><SelectValue/></SelectTrigger>
@@ -163,6 +163,7 @@ export default function Composer({ session, provider, cwd, catalog, busy, canSto
           </Select>
           <ModelMenu catalog={catalog} model={session.model} effort={session.effort} onChange={onChange}/>
         </>}
+        {extra?.info}
         <span className="ml-auto flex shrink-0 items-center gap-1">
           {busy && <InputGroupButton size="icon-sm" variant="secondary" onClick={onStop} disabled={!canStop} aria-label="Stop"><Square/></InputGroupButton>}
           {(!busy || ready) && <InputGroupButton size="icon-sm" variant="default" onClick={send} disabled={!ready} aria-label={busy ? 'Queue message' : 'Send'} title={busy ? 'Send when this reply is done' : 'Send'}><ArrowUp/></InputGroupButton>}

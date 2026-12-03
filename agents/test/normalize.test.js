@@ -31,7 +31,7 @@ test('Claude: a tool call becomes one step that finishes with its result', () =>
   ]);
 });
 
-test('Claude: your messages show, machinery and subagent chatter do not', () => {
+test('Claude: your messages show, machinery does not, and subagent text stays under its call', () => {
   const events = read([
     { type: 'user', uuid: 'a', message: { role: 'user', content: 'fix it' } },
     { type: 'user', uuid: 'b', message: { content: '<system-reminder>x</system-reminder>' } },
@@ -39,7 +39,7 @@ test('Claude: your messages show, machinery and subagent chatter do not', () => 
     { type: 'user', uuid: 'd', message: { content: [{ type: 'text', text: 'and this' }] } },
     { type: 'assistant', uuid: 'e', parent_tool_use_id: 't9', message: { id: 'z', content: [{ type: 'text', text: 'inside a subagent' }] } },
   ]);
-  assert.deepEqual(items(events), [{ kind: 'user', text: 'fix it' }, { kind: 'user', text: 'and this' }]);
+  assert.deepEqual(items(events), [{ kind: 'user', text: 'fix it' }, { kind: 'user', text: 'and this' }, { kind: 'assistant', text: 'inside a subagent', parent: 't9' }]);
 });
 
 test('Codex items map to the same shapes', () => {
@@ -50,4 +50,11 @@ test('Codex items map to the same shapes', () => {
   assert.deepEqual(codexItem({ type: 'fileChange', id: '4', status: 'inProgress', changes: [{ path: '/a', diff: '+1' }, { path: '/b', diff: '-1' }] }),
     { id: '4', kind: 'tool', name: 'Edit files', summary: '/a, /b', files: ['/a', '/b'], status: 'running', output: '', diff: '+1\n-1' });
   assert.equal(codexItem({ type: 'reasoning', id: '5' }), null);
+});
+
+test('a permission request keeps the whole command, a step row only its start', async () => {
+  const { summarize } = await import('../claude.js');
+  const command = `echo ${'x'.repeat(900)} && rm -rf /tmp/x`;
+  assert.equal(summarize({ command }, 4000), command);
+  assert.ok(summarize({ command }).length < 320);
 });

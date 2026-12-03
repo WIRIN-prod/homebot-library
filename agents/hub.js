@@ -2,6 +2,18 @@
 import { fail } from './check.js';
 
 const KEEP = 400; // items sent to a screen
+const KEEP_INSIDE = 200; // and of each subagent's own
+const ASK_IN_LIST = 500; // a longer request is only answered in the chat, where all of it shows
+
+// the newest of the conversation, each with what its subagents did
+function recent(items) {
+  const kept = new Set(items.filter((i) => !i.parent).slice(-KEEP).map((i) => i.id));
+  const inside = new Map();
+  for (const i of items) if (i.parent) inside.set(i.parent, [...(inside.get(i.parent) || []), i.id]);
+  const walk = (id) => { for (const child of (inside.get(id) || []).slice(-KEEP_INSIDE)) { kept.add(child); walk(child); } };
+  for (const id of [...kept]) walk(id);
+  return items.filter((i) => kept.has(i.id));
+}
 
 export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads = '' } = {}) {
   const lists = new Map();
@@ -20,7 +32,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
   let ended = () => {}; // told how each reply ended: refused for the usage limit, or not
   const split = (key) => { const at = key.indexOf(':'); return [providers[key.slice(0, at)], key.slice(at + 1), key.slice(0, at)]; };
   const tell = (key, event) => { if (key) for (const fn of watchers.get(key) || []) fn(event); };
-  const snapshot = (items, chat) => ({ type: 'snapshot', items: items.slice(-KEEP), queue: chat?.queue || [], asks: chat ? [...chat.asks.values()].map((a) => a.ask) : [], state: chat?.working ? 'working' : 'idle', mode: chat?.mode || 'ask' });
+  const snapshot = (items, chat) => ({ type: 'snapshot', items: recent(items), queue: chat?.queue || [], asks: chat ? [...chat.asks.values()].map((a) => a.ask) : [], state: chat?.working ? 'working' : 'idle', mode: chat?.mode || 'ask' });
   const askList = (chat) => tell(chat.key, { type: 'asks', asks: [...chat.asks.values()].map((a) => a.ask) });
 
   async function info(key) {
@@ -49,12 +61,29 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
   const queueList = (chat) => tell(chat.key, { type: 'queue', queue: chat.queue });
   const note = (chat, text) => { const it = { id: `x${Date.now()}-${++queued}`, kind: 'note', text }; chat.items.set(it.id, it); tell(chat.key, { type: 'item', item: it }); };
   // what an agent process was started with; a difference means it has to be reopened
-  const wanted = (chat) => JSON.stringify([chat.mode, chat.model || '', chat.effort || '']);
+  const wanted = (chat) => ({ set: JSON.stringify([chat.mode, chat.model || '', chat.effort || '']), conf: providers[chat.provider].fingerprint?.(chat.cwd) || '' });
+  const background = (item) => item.status === 'running' && (item.kind === 'task' || !!item.agent);
+  // MCP servers and plugins are read when a process starts; one with work in the background is left alone
+  function stale(chat) {
+    const now = wanted(chat);
+    if (chat.opened.set !== now.set) return 'settings';
+    return chat.opened.conf !== now.conf && ![...chat.items.values()].some(background) ? 'config' : '';
+  }
+  // what ran inside a process ends with it
+  function orphan(chat) {
+    for (const item of chat.items.values()) {
+      if (!background(item)) continue;
+      const over = { ...item, status: 'error', output: item.output || 'Ended when the agent stopped.', ...(item.agent ? { agent: { ...item.agent, activity: '' } } : {}) };
+      chat.items.set(over.id, over);
+      tell(chat.key, { type: 'item', item: over });
+    }
+  }
 
   function drop(chat) {
     chat.gen++; // whatever the old process still says is ignored
     chat.session?.close();
     chat.session = null;
+    orphan(chat);
   }
 
   // hands one message to the agent, reopening it first if its settings changed
@@ -63,7 +92,15 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
     chat.working = true; // claimed before any await, so two messages cannot both get through
     done.delete(chat.key);
     try {
-      if (chat.session && chat.opened !== wanted(chat)) drop(chat);
+      const why = chat.session && stale(chat);
+      if (why) {
+        drop(chat);
+        if (why === 'config') {
+          catalogs.clear();
+          await providers[chat.provider].reload?.(chat.cwd);
+          note(chat, 'MCP servers or plugins changed, so the agent was restarted.');
+        }
+      }
       if (!chat.session) await connect(chat, split(chat.key)[1]).opened;
       chat.session.send(text, files);
     } catch (e) { chat.working = false; throw e; }
@@ -105,6 +142,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
         }
         if (event.type === 'closed') {
           chat.session = null;
+          orphan(chat);
           if (event.error) { const it = { id: `x${Date.now()}`, kind: 'note', text: event.error }; chat.items.set(it.id, it); tell(chat.key, { type: 'item', item: it }); }
           settle(chat); askList(chat); tell(chat.key, { type: 'state', state: 'idle' });
           identified?.(null, event.error);
@@ -142,7 +180,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
     return { opened, known };
   }
 
-  const blank = (provider, cwd, mode, model, effort = '') => ({ key: '', provider, cwd, mode, model, effort, queue: [], gen: 0, opened: '', items: new Map(), asks: new Map(), working: false, title: '', created: Date.now(), updated: Date.now(), session: null, timer: null });
+  const blank = (provider, cwd, mode, model, effort = '') => ({ key: '', provider, cwd, mode, model, effort, queue: [], gen: 0, opened: null, items: new Map(), asks: new Map(), working: false, title: '', created: Date.now(), updated: Date.now(), session: null, timer: null });
 
   async function load(key) {
     let chat = live.get(key);
@@ -173,8 +211,9 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       const chat = live.get(key);
       if (!chat) return { state: done.has(key) ? 'done' : 'idle', line: '' };
       const asking = chat.asks.values().next().value?.ask;
-      const last = [...chat.items.values()].findLast((i) => (i.kind === 'assistant' || i.kind === 'note') && i.text);
-      return { state: asking ? 'needs' : chat.working ? 'working' : done.has(key) ? 'done' : 'idle', line: (asking?.questions?.[0]?.question || asking?.detail || last?.text.replace(/[*_`#>\[\]]+/g, '') || '').slice(0, 140) };
+      const last = [...chat.items.values()].findLast((i) => (i.kind === 'assistant' || i.kind === 'note') && i.text && !i.parent);
+      const ask = asking && (({ id, kind, title, detail = '' }) => ({ id, kind, title, ...(detail.length > ASK_IN_LIST ? { long: true } : { detail }) }))(asking);
+      return { state: asking ? 'needs' : chat.working ? 'working' : done.has(key) ? 'done' : 'idle', line: (asking?.questions?.[0]?.question || asking?.detail || last?.text.replace(/[*_`#>\[\]]+/g, '') || '').slice(0, 140), updated: chat.updated, ...(ask ? { ask } : {}) };
     },
     release(key) {
       const chat = live.get(key);
@@ -253,7 +292,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
     },
     async control(key, action, args) {
       const chat = await load(key);
-      if (chat.session && chat.opened !== wanted(chat) && !chat.working) drop(chat);
+      if (chat.session && !chat.working && stale(chat)) drop(chat);
       if (!chat.session) await connect(chat, split(key)[1]).opened;
       rest(chat);
       if (!chat.session.control) throw fail(400, 'That is not supported here.');
@@ -278,6 +317,16 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       const value = providers[provider].usage().catch((e) => { usages.delete(provider); throw fail(502, e.message); });
       usages.set(provider, { at: Date.now(), value });
       return value;
+    },
+    // skills and plugins again in every running agent, without restarting any
+    async reload() {
+      catalogs.clear();
+      let done = 0;
+      for (const chat of live.values()) {
+        if (!chat.session?.control) continue;
+        try { await chat.session.control('reload'); done++; } catch (e) { note(chat, `Skills could not be reloaded: ${e.message}`); }
+      }
+      return done;
     },
     catalog(provider, cwd) {
       if (!providers[provider]) throw fail(400, 'Unknown agent.');
