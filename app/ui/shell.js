@@ -3,7 +3,7 @@
 // The frame around Files and Terminal: top bar, sidebar, search and the address bar (?path= ?file= ?term=).
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Bot, ChevronRight, Code2, FileText, Folder, FolderPlus, Home, LogOut, Moon, Search, SquareTerminal, Sun, File, FolderKanban } from 'lucide-react';
+import { Blocks, Bot, ChevronRight, Code2, FileText, Folder, FolderPlus, Home, LogOut, Moon, Search, SquareTerminal, Sun, File, FolderKanban } from 'lucide-react';
 import { toast as sonner } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible';
@@ -19,6 +19,7 @@ import Files, { FILE_ICON, parentOf } from './files';
 import TerminalPane from './terminal-pane';
 import { SessionDialog, useSessions } from './sessions';
 import { hostPath } from '../../lib/terminal/api';
+import Customize from './customize';
 import { Notices, useAgents } from './agents';
 import { addTab, closeTab } from '../../lib/terminal/tabs';
 import ChatPane from './chat';
@@ -78,6 +79,7 @@ export default function Shell({ hostRoot }) {
   const workspace = useWorkspace();
   const [projectDialog, setProjectDialog] = useState(null);
   const [chatDialog, setChatDialog] = useState(null);
+  const [customizing, setCustomizing] = useState(false);
 
   // changes keeps what it does not name, so an open terminal stays while you move around the library, and the reverse
   const navigate = useCallback((changes, { replace = false } = {}) => {
@@ -243,6 +245,7 @@ export default function Shell({ hostRoot }) {
           </SidebarMenuButton></SidebarMenuItem>
           <SidebarMenuItem><SidebarMenuButton isActive={!side && !path && !file} onClick={goHome}><Home/><span>All files</span></SidebarMenuButton></SidebarMenuItem>
           <SidebarMenuItem><SidebarMenuButton onClick={openSearch}><Search/><span>Search</span><Kbd className="ml-auto">/</Kbd></SidebarMenuButton></SidebarMenuItem>
+          <SidebarMenuItem><SidebarMenuButton onClick={() => setCustomizing(true)}><Blocks/><span>Customize</span></SidebarMenuButton></SidebarMenuItem>
         </SidebarMenu>
       </SidebarHeader>
       <SidebarContent>
@@ -304,6 +307,7 @@ export default function Shell({ hostRoot }) {
         </CommandList>
       </Command>
     </CommandDialog>
+    {customizing && <Customize open onClose={() => setCustomizing(false)}/>}
     <ChatDialog dialog={chatDialog} projects={projects} onDone={(result)=>{
       setChatDialog(null); if(!result)return; workspace.refresh();
       if(result.closed&&result.closed===sid)navigate({s:''},{replace:true});

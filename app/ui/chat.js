@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeHighlight from 'rehype-highlight';
-import { Bot, Check, ChevronLeft, CircleAlert, Code2, Copy, FileText, Files as FilesIcon, History, ListTodo, Pencil, RotateCcw, X } from 'lucide-react';
+import { Bot, Check, ChevronLeft, CircleAlert, Code2, Copy, FileText, Files as FilesIcon, History, ListTodo, PanelRight, Pencil, RotateCcw, X } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Attachment, AttachmentContent, AttachmentGroup, AttachmentMedia, AttachmentTitle } from '@/components/ui/attachment';
 import { Bubble, BubbleContent } from '@/components/ui/bubble';
@@ -24,8 +24,9 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { Trace, TraceIcon, TraceLine, TraceTitle } from '@/components/ui/trace';
 import Composer, { setDraft } from './composer';
 import { ChangesSheet, ChatMenu, ContextDialog, McpDialog, RestoreDialog } from './chat-controls';
-import { Steps, Thinking, Tool } from './steps';
-import { agentApi, applyEvent, eventsUrl, fileName, libraryPath, linkTarget, PROVIDERS, splitAttached, shortened, stepSummary, transcript } from '../../lib/chat';
+import SessionPanel from './session-panel';
+import { AgentCard, Steps, Thinking, Tool } from './steps';
+import { agentApi, applyEvent, eventsUrl, fileName, libraryPath, linkTarget, PROVIDERS, splitAttached, insideOf, planOf, shortened, stepSummary, tasksOf, transcript } from '../../lib/chat';
 
 const AGENTS = { claude: [Bot, 'text-claude'], codex: [Code2, 'text-codex'] };
 const STARTERS = ['Explain how this project is laid out', 'What changed since the last commit?', 'Look for bugs in this folder', 'Run the tests and fix what fails'];
@@ -135,6 +136,10 @@ export default function ChatPane({ session, chatId, past, hostRoot, onOpenFile, 
   const [thinking, setThinking] = useState(true);
   const [percent, setPercent] = useState(null);
   const [restarting, setRestarting] = useState(false);
+  const [aside, setAside] = useState(false); // the session panel
+  const [roomy, setRoomy] = useState(true);
+  const [round, setRound] = useState(0);
+  const [notice, setNotice] = useState('');
   // settings are shown as soon as they are picked; the session list catches up
   const [picked, setPicked] = useState({});
   const current = session && { ...session, ...picked };
@@ -163,6 +168,7 @@ export default function ChatPane({ session, chatId, past, hostRoot, onOpenFile, 
   useEffect(() => {
     const finished = was.current === 'working' && view?.state === 'idle';
     was.current = view?.state || '';
+    if (finished) setRound((n) => n + 1);
     if (finished && hasSession && id) agentApi(`chats/${id}/control`, { action: 'context' }).then((d) => setPercent(d.result?.percent ?? null), () => {});
   }, [view?.state, hasSession, id]);
 
@@ -210,6 +216,20 @@ export default function ChatPane({ session, chatId, past, hostRoot, onOpenFile, 
     if (await act(`chats/${id}/restart`, {})) setCatalogRound((n) => n + 1);
     setRestarting(false);
   }
+  // the panel stays beside the chat where there is room, and is a sheet where there is not
+  useEffect(() => {
+    const wide = matchMedia('(min-width: 1100px)');
+    const sync = () => setRoomy(wide.matches);
+    sync();
+    try { if (wide.matches && localStorage.getItem('homebot-panel') === 'on') setAside(true); } catch {}
+    wide.addEventListener('change', sync);
+    return () => wide.removeEventListener('change', sync);
+  }, []);
+  const showPanel = (on) => { setAside(on); try { localStorage.setItem('homebot-panel', on ? 'on' : 'off'); } catch {} };
+  async function reloadSkills() {
+    setNotice('');
+    if (await act(`chats/${id}/control`, { action: 'reload' })) { setCatalogRound((n) => n + 1); setNotice('Skills and plugins reloaded.'); setTimeout(() => setNotice(''), 4000); }
+  }
   const showThinking = (on) => { setThinking(on); try { localStorage.setItem('homebot-thinking', on ? 'on' : 'off'); } catch {} };
   const editable = session && !side && !working;
 
@@ -222,9 +242,19 @@ export default function ChatPane({ session, chatId, past, hostRoot, onOpenFile, 
   };
   const markdown = useMemo(() => markdownFor((href) => links.current(href)), []);
 
-  const draw = (item) => <Item item={item} cwd={cwd} onFile={openFile} markdown={markdown}
-    onEdit={editable ? fork : null} onRestore={editable && provider === 'claude' ? setRestoring : null}
-    onStopTask={session && provider === 'claude' ? (task) => act(`chats/${id}/control`, { action: 'stopTask', args: { task: task.task } }) : null}/>;
+  const items = view?.items || [];
+  const inside = insideOf(items);
+  const tasks = tasksOf(items);
+  const running = tasks.filter((t) => t.status === 'running').length;
+  const canStop = session && provider === 'claude';
+  const stopTask = (task) => act(`chats/${id}/control`, { action: 'stopTask', args: { task } });
+  const draw = (item) => item.agent
+    ? <AgentCard item={item} inside={inside.get(item.id) || []} draw={draw} onStop={canStop ? stopTask : null}/>
+    : <Item item={item} cwd={cwd} onFile={openFile} markdown={markdown}
+      onEdit={editable ? fork : null} onRestore={editable && provider === 'claude' ? setRestoring : null}
+      onStopTask={canStop ? (t) => stopTask(t.task) : null}/>;
+  const sessionPanel = (onClose) => <SessionPanel chatId={id} live={!!session} cwd={cwd} round={round} tasks={tasks} plan={planOf(items)} drawTask={draw} onClose={onClose}
+    onReview={() => setPanel('changes')} onCompact={() => act(`chats/${id}/control`, { action: 'compact' })}/>;
 
   return <section className={`${side ? 'side-chat' : 'chat-pane'} flex size-full min-h-0 min-w-0 flex-col bg-background`} aria-label={side ? 'Side chat' : 'Chat'}>
     {!side && <header className="flex h-12 shrink-0 items-center gap-2 border-b px-2">
@@ -233,9 +263,12 @@ export default function ChatPane({ session, chatId, past, hostRoot, onOpenFile, 
       <AgentIcon className={`size-4 shrink-0 ${agentTone}`} aria-hidden="true"/>
       <div className="min-w-0 flex-1 truncate text-sm font-medium">{session?.name || past?.title || 'Past chat'}</div>
       {onShowFiles && <Button variant="ghost" size="icon-sm" onClick={onShowFiles} aria-label="Show files" title="Show files beside the chat"><FilesIcon/></Button>}
-      {session && <ChatMenu provider={provider} started={!!id} thinking={thinking} onThinking={showThinking} onOpen={setPanel} onFork={() => fork()} onSide={openSide} onRestart={restart}/>}
+      <Button variant={aside ? 'secondary' : 'ghost'} size="icon-sm" onClick={() => showPanel(!aside)} aria-pressed={aside} aria-label="Session panel" title="Tasks, plan, changes and context"><PanelRight/></Button>
+      {session && <ChatMenu provider={provider} started={!!id} thinking={thinking} onThinking={showThinking} onOpen={setPanel} onFork={() => fork()} onSide={openSide} onReload={reloadSkills} onRestart={restart}/>}
     </header>}
     {offline && <Marker variant="separator" className="px-4 py-1" role="status"><MarkerContent>Reconnecting…</MarkerContent></Marker>}
+    <div className="flex min-h-0 flex-1">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
     <MessageScrollerProvider autoScroll>
       <MessageScroller className="min-h-0 flex-1">
         <MessageScrollerViewport>
@@ -259,6 +292,7 @@ export default function ChatPane({ session, chatId, past, hostRoot, onOpenFile, 
     </MessageScrollerProvider>
     <div className="mx-auto flex w-full max-w-[calc(50%+24rem)] shrink-0 flex-col gap-2 p-3 pt-0">
       {view?.asks.map((ask) => <Ask key={ask.id} ask={ask} onAnswer={(reply) => act(`chats/${id}/answer`, { askId: ask.id, ...reply })}/>)}
+      {notice && <Marker className="font-mono text-xs" role="status"><MarkerContent>{notice}</MarkerContent></Marker>}
       {error && <Alert variant="destructive" className="chat-error"><AlertDescription>{error}</AlertDescription></Alert>}
       {view?.queue?.map((q) => <div key={q.id} className="queued flex items-center gap-2 rounded-lg border border-dashed px-3 py-1 text-sm">
         <span className="shrink-0 text-xs text-muted-foreground">Next</span><span className="min-w-0 flex-1 truncate">{splitAttached(q.text).text}</span>
@@ -269,9 +303,19 @@ export default function ChatPane({ session, chatId, past, hostRoot, onOpenFile, 
           extra={{ side }}/>
         : <Button variant="outline" className="self-center" onClick={onReopen}><RotateCcw data-icon="inline-start"/>Reopen as session</Button>}
     </div>
+    </div>
+    {!side && aside && roomy && <aside className="flex w-80 min-h-0 shrink-0 flex-col border-l bg-sidebar" aria-label="Session">{sessionPanel(null)}</aside>}
+    </div>
+    {!side && !roomy && <Sheet open={aside} onOpenChange={(next) => !next && showPanel(false)}>
+      <SheetContent className="data-[side=right]:w-full data-[side=right]:sm:max-w-md">
+        <SheetHeader><SheetTitle>Session</SheetTitle><SheetDescription>Tasks, plan, changes and context.</SheetDescription></SheetHeader>
+        <div className="flex min-h-0 flex-1 flex-col">{aside && sessionPanel(null)}</div>
+      </SheetContent>
+    </Sheet>}
     {!side && <footer className="status-bar flex h-6 shrink-0 items-center gap-3 bg-statusbar px-3 font-mono text-[0.6875rem] text-white">
       <span className="flex shrink-0 items-center gap-1.5 font-semibold" role="status">{view?.asks.length ? <CircleAlert className="size-3"/> : working ? <Spinner className="size-3"/> : <Check className="size-3"/>}{view?.asks.length ? 'needs you' : working ? 'working' : session ? 'ready' : 'past chat'}</span>
       <span className="min-w-0 flex-1 truncate" title={cwd}>{shortened(cwd, '')}</span>
+      {running > 0 && <button type="button" className="tasks-running shrink-0 cursor-pointer hover:underline" onClick={() => showPanel(true)}>{running} {running === 1 ? 'task' : 'tasks'} running</button>}
       {percent !== null && <button type="button" className="context-meter shrink-0 cursor-pointer hover:underline" onClick={() => setPanel('context')} aria-label={`Context ${percent}% used`}>context {percent}%</button>}
       <span className="shrink-0">{PROVIDERS[provider]}</span>
     </footer>}

@@ -1,6 +1,8 @@
 // Codex through `codex app-server` (JSON-RPC over stdio), with the host's own `codex login`.
 import { spawn } from 'node:child_process';
+import os from 'node:os';
 import readline from 'node:readline';
+import { fingerprint } from './config.js';
 import { clip, imageFiles } from './claude.js';
 
 const POLICY = { ask: { approvalPolicy: 'untrusted', sandbox: 'workspace-write' }, edits: { approvalPolicy: 'on-request', sandbox: 'workspace-write' }, read: { approvalPolicy: 'on-request', sandbox: 'read-only' } };
@@ -61,6 +63,7 @@ function rpc() {
 
 export function codexProvider(server = rpc()) {
   return {
+    fingerprint: (cwd) => fingerprint(os.homedir(), 'codex', cwd),
     async list() {
       const { data } = await server.call('thread/list', { limit: 60 });
       return data.map((t) => ({ id: t.id, title: t.name || t.preview || 'Conversation', cwd: t.cwd, created: t.createdAt * 1000, updated: t.updatedAt * 1000 }));
@@ -148,6 +151,7 @@ export function codexProvider(server = rpc()) {
           if (action === 'mcp') return (await server.call('mcpServerStatus/list', { threadId, detail: 'toolsAndAuthOnly' })).data
             .map((s) => ({ name: s.name, status: s.runtimeStatus || s.authStatus, tools: Object.keys(s.tools || {}).length, error: s.toolsError || '', canControl: false }));
           if (action === 'compact') { await compact(); return null; }
+          if (action === 'reload') { await server.call('skills/list', { cwds: [cwd], forceReload: true }); return null; }
           throw Object.assign(new Error('That is not supported by Codex.'), { status: 400 });
         },
         stop: () => server.call('turn/interrupt', { threadId, turnId }).catch(() => {}),

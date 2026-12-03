@@ -2,7 +2,7 @@
 
 // A chat's menu and what it opens: context, MCP servers, changes, restoring files.
 import { useCallback, useEffect, useState } from 'react';
-import { Brain, FileDiff, GitFork, Gauge, MessagesSquare, MoreVertical, Plug, RefreshCw, RotateCw } from 'lucide-react';
+import { BookOpen, Brain, FileDiff, GitFork, Gauge, MessagesSquare, MoreVertical, Plug, RefreshCw, RotateCw } from 'lucide-react';
 import { cn } from 'cn';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -15,7 +15,7 @@ import { Switch } from '@/components/ui/switch';
 import { Problem, useLast } from './forms';
 import { agentApi } from '../../lib/chat';
 
-export function ChatMenu({ provider, started, thinking, onThinking, onOpen, onFork, onSide, onRestart }) {
+export function ChatMenu({ provider, started, thinking, onThinking, onOpen, onFork, onSide, onReload, onRestart }) {
   return <DropdownMenu>
     <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm"/>} aria-label="Chat options" title="Chat options"><MoreVertical/></DropdownMenuTrigger>
     <DropdownMenuContent className="w-56" align="end">
@@ -28,6 +28,7 @@ export function ChatMenu({ provider, started, thinking, onThinking, onOpen, onFo
       <DropdownMenuGroup>
         <DropdownMenuItem disabled={!started} onClick={onFork}><GitFork/>Fork chat</DropdownMenuItem>
         <DropdownMenuItem disabled={!started} onClick={onSide}><MessagesSquare/>Side chat</DropdownMenuItem>
+        <DropdownMenuItem disabled={!started} onClick={onReload}><BookOpen/>Reload skills and plugins</DropdownMenuItem>
         <DropdownMenuItem disabled={!started} onClick={onRestart} title="Reloads skills, plugins, MCP servers and settings"><RotateCw/>Restart {provider === 'codex' ? 'Codex' : 'Claude'} (reload)</DropdownMenuItem>
         <DropdownMenuCheckboxItem checked={thinking} onCheckedChange={onThinking}><Brain/>Show thinking</DropdownMenuCheckboxItem>
       </DropdownMenuGroup>
@@ -84,7 +85,7 @@ export function McpDialog({ chatId, open, onClose, onRestart }) {
   }
   return <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
     <DialogContent className="flex max-h-[85dvh] flex-col">
-      <DialogHeader><DialogTitle>MCP servers</DialogTitle><DialogDescription>Added a server, skill or plugin? Restart the agent to load it.</DialogDescription></DialogHeader>
+      <DialogHeader><DialogTitle>MCP servers</DialogTitle><DialogDescription>For this chat. Add or remove servers under Customize in the sidebar.</DialogDescription></DialogHeader>
       <Problem>{error}</Problem>
       <div className="flex min-h-0 flex-col gap-3 overflow-auto">
         {data === undefined && !error && <Spinner/>}
