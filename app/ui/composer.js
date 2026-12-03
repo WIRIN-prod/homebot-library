@@ -94,7 +94,7 @@ export default function Composer({ session, provider, cwd, catalog, busy, canSto
     const next = text.slice(0, token.start) + suggestion.insert + text.slice(caret);
     const at = token.start + suggestion.insert.length;
     setText(next); setCaret(at); setDismissed(`${token.kind}:${suggestion.insert.trim()}`);
-    requestAnimationFrame(() => { box.current?.focus(); box.current?.setSelectionRange(at, at); });
+    requestAnimationFrame(() => { box.current?.focus(); if (box.current?.value === next) box.current.setSelectionRange(at, at); });
   }
 
   function attach(list) {

@@ -49,6 +49,7 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS }) {
       return send(res, 200, { path: file, size: data.length });
     }
     if (url.pathname === '/api/catalog' && get) return send(res, 200, await hub.catalog(url.searchParams.get('provider'), folder(url.searchParams.get('cwd'))));
+    if (url.pathname === '/api/usage' && get) return send(res, 200, { windows: await hub.usage(url.searchParams.get('provider')) });
     if (url.pathname === '/api/files' && get) return send(res, 200, { files: await findFiles(folder(url.searchParams.get('cwd')), (url.searchParams.get('q') || '').slice(0, 200)) });
     if (url.pathname === '/api/changes' && get) return send(res, 200, await changes(folder(url.searchParams.get('cwd'))));
     if (url.pathname === '/api/projects' && post) { workspace.saveProjects((await body(req)).projects); return send(res, 200, {}); }

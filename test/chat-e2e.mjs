@@ -146,6 +146,15 @@ try {
     assert.equal(await web.getAttribute('target'), '_blank');
     assert.equal(page.url(), folder.href);
   });
+  await check('usage: what is left of the 5 hours and the week, and when each resets', async () => {
+    const usage = pane(page).locator('.usage');
+    await usage.locator('.usage-window', { hasText: '5 hours' }).getByText('32% left').waitFor({ timeout: 8000 });
+    const week = usage.locator('.usage-window', { hasText: 'Week' });
+    await week.getByText('15% left').waitFor();
+    assert.match(await week.innerText(), /resets in (2d 23h|3d 0h)/);
+    const [bar, box] = await Promise.all([usage.boundingBox(), pane(page).boundingBox()]);
+    assert.ok(Math.abs(bar.x - box.x) < 2 && (box.width < 768 ? bar.width > box.width - 2 : bar.width < 220), `${bar.width} of ${box.width}`);
+  });
   await check('open Codex and a terminal from the project; all stay after a reload', async () => {
     await project(page, 'Notes').getByRole('button', { name: 'New in Notes' }).click();
     await pick(page, 'Codex');

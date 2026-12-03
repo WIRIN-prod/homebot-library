@@ -6,6 +6,10 @@ export function fakeProvider(name) {
   const blank = (chatId, cwd) => ({ id: chatId, title: '', cwd, created: Date.now(), updated: Date.now(), items: new Map() });
   return {
     async list() { return [...chats.values()].map(({ items, ...c }) => c); },
+    async usage() {
+      if (name === 'codex') throw new Error('Sign in to Codex again: codex login --device-auth');
+      return [{ label: '5 hours', used: 68, resets: Date.now() + 70 * 60_000 }, { label: 'Week', used: 85, resets: Date.now() + 3 * 86_400_000 }];
+    },
     async catalog() {
       return { models: [{ value: '', label: 'Fake Large', efforts: ['low', 'high'] }, { value: 'fake-small', label: 'Fake Small', efforts: [] }],
         commands: [{ insert: '/shout ', name: '/shout', description: 'Say it loudly' }, { insert: '/review ', name: '/review', description: 'Look it over' }] };
