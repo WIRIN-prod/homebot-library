@@ -3,6 +3,7 @@
 // The frame around everything: the side bar, search, the panes and the address bar (?path= ?file= ?term= ?s= ?chat=).
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import dynamic from 'next/dynamic';
 import { Asterisk, ChevronRight, Code2, FileText, Folder, FolderPlus, Home, SquareTerminal, File } from 'lucide-react';
 import { toast as sonner } from 'sonner';
 import { Button } from '@/components/ui/button';
@@ -15,10 +16,8 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Toaster } from '@/components/ui/sonner';
 import NavButton from './nav';
 import Files, { FILE_ICON, parentOf } from './files';
-import TerminalPane from './terminal-pane';
 import { SessionDialog, useSessions } from './sessions';
 import { hostPath } from '../../lib/terminal/api';
-import Customize from './customize';
 import { Notices, useAgents } from './agents';
 import SideBar from './side-bar';
 import { addTab, closeTab } from '../../lib/terminal/tabs';
@@ -26,6 +25,9 @@ import ChatPane from './chat';
 import { ChatDialog, ChatList, PastChats, ProjectDialog, useWorkspace } from './projects';
 import { agentApi, projectFor, relOf } from '../../lib/chat';
 
+// fetched when first opened: most visits need neither the terminal nor Customize
+const TerminalPane = dynamic(() => import('./terminal-pane'), { ssr: false, loading: () => <div className="p-4"><Skeleton className="h-24"/></div> });
+const Customize = dynamic(() => import('./customize'), { ssr: false });
 const readRoute = () => { const q = new URLSearchParams(location.search); return { path: q.get('path'), file: q.get('file') || '', term: q.get('term') || '', chat: q.get('chat') || '', s: q.get('s') || '' }; };
 const toUrl = ({ path, file, term, chat, s }) => {
   const q = new URLSearchParams();

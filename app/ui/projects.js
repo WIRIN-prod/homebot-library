@@ -13,6 +13,7 @@ import { Field, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { SidebarGroup, SidebarGroupContent, SidebarGroupLabel, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarMenuSkeleton } from '@/components/ui/sidebar';
+import { same } from '../../lib/same';
 import SessionRow, { WaitingRow } from './session-row';
 import { Problem, ProjectSelect, useLast } from './forms';
 import { agentApi, ago, newProject, projectFor, PROVIDERS, relOf } from '../../lib/chat';
@@ -23,8 +24,8 @@ import { wantsHiddenUpdates } from './agents';
 export function useWorkspace() {
   const [state, setState] = useState({ projects: [], sessions: [], loaded: false, error: '' });
   const refresh = useCallback(async () => {
-    try { setState({ ...(await agentApi('workspace')), loaded: true, error: '' }); }
-    catch (e) { setState((old) => ({ ...old, error: e.message })); }
+    try { const next = { ...(await agentApi('workspace')), loaded: true, error: '' }; setState((old) => same(old, next)); }
+    catch (e) { setState((old) => same(old, { ...old, error: e.message })); }
   }, []);
   useEffect(() => {
     refresh();
@@ -89,7 +90,7 @@ function useClosed(openChats) {
   const [chats, setChats] = useState([]);
   const key = openChats.join(' '); // asked again at once when a session opens or closes
   useEffect(() => {
-    const load = () => agentApi('chats').then((d) => setChats(d.chats), () => {}); // History says what went wrong
+    const load = () => agentApi('chats').then((d) => setChats((old) => same(old, d.chats)), () => {}); // History says what went wrong
     load();
     const timer = setInterval(() => { if (!document.hidden) load(); }, 15000);
     return () => clearInterval(timer);
@@ -114,7 +115,8 @@ export function ChatList({ workspace, terminals, notify, activeChat, activeTerm,
     try { localStorage.setItem('homebot-projects-open', JSON.stringify(next)); } catch {}
     return next;
   });
-  const now = Date.now(); // the list is polled, so this keeps up
+  const [now, setNow] = useState(Date.now); // "2m" has to move on even when nothing else does
+  useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 60_000); return () => clearInterval(timer); }, []);
 
   const known = new Set(projects.map((p) => p.id));
   const home = (id) => (known.has(id) ? id : 'none');
@@ -191,7 +193,7 @@ export function PastChats({ openChats, active, onOpen }) {
   const [filter, setFilter] = useState('');
   const [error, setError] = useState('');
   useEffect(() => {
-    const load = () => agentApi('chats').then((d) => { setChats(d.chats); setError(d.errors.join('. ')); }, (e) => setError(e.message));
+    const load = () => agentApi('chats').then((d) => { setChats((old) => same(old, d.chats)); setError(d.errors.join('. ')); }, (e) => setError(e.message));
     load();
     const timer = setInterval(() => { if (!document.hidden) load(); }, 15000);
     return () => clearInterval(timer);
