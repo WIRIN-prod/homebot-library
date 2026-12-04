@@ -93,7 +93,7 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
       if (action === 'close') { workspace.closeSession(id); return send(res, 200, {}); }
       return send(res, 200, { session: workspace.updateSession(id, b) });
     }
-    const m = url.pathname.match(/^\/api\/chats\/((?:claude|codex):[\w-]{1,100})\/(events|stop|answer|unqueue|restart|control)$/);
+    const m = url.pathname.match(/^\/api\/chats\/((?:claude|codex):[\w-]{1,100})\/(events|inside|stop|answer|unqueue|restart|control)$/);
     if (!m) throw fail(404, 'Not found.');
     const [, id, action] = m;
     if (action === 'events' && get) {
@@ -107,6 +107,7 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
       res.on('close', () => { clearInterval(ping); stop(); });
       return;
     }
+    if (action === 'inside' && get) return send(res, 200, { items: await hub.inside(id, url.searchParams.get('parent') || '') });
     if (!post) throw fail(404, 'Not found.');
     const b = await body(req);
     if (action === 'stop') return send(res, 200, hub.stop(id));

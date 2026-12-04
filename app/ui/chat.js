@@ -271,8 +271,10 @@ export default function ChatPane({ session, chatId, past, hostRoot, home, onBack
   const canStop = session && provider === 'claude';
   const stopTask = (task) => act(`chats/${id}/control`, { action: 'stopTask', args: { task } });
   const relFor = (file) => libraryPath(hostRoot, file, cwd);
+  const loadInside = (parent) => agentApi(`chats/${id}/inside?parent=${encodeURIComponent(parent)}`)
+    .then((r) => setView((old) => applyEvent(old, { type: 'inside', parent, items: r.items })), (e) => setError(e.message));
   const draw = (item) => item.agent
-    ? <AgentCard item={item} inside={inside.get(item.id) || []} draw={draw} onStop={canStop ? stopTask : null}/>
+    ? <AgentCard item={item} inside={inside.get(item.id) || []} draw={draw} onStop={canStop ? stopTask : null} onLoad={loadInside}/>
     : <Item item={item} cwd={cwd} onFile={openFile} relFor={relFor} markdown={markdown}
       onEdit={editable ? fork : null} onRestore={editable && provider === 'claude' ? setRestoring : null}
       onStopTask={canStop ? (t) => stopTask(t.task) : null}/>;

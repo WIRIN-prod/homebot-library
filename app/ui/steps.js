@@ -1,7 +1,7 @@
 'use client';
 
 // What the agent did: one compact row per tool, and a long run of them folded into one line.
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Bot, Brain, Check, ChevronRight, Download, FilePen, FileText, Globe, ListTodo, Plug, Search, SquareTerminal, Wrench, X } from 'lucide-react';
 import { cn } from 'cn';
 import { Button } from '@/components/ui/button';
@@ -78,11 +78,15 @@ export function Steps({ items, live, summary, onFile, relFor, children }) {
 }
 
 // a subagent: what it was asked, what it is doing, every step it took and what it answered
-export function AgentCard({ item, inside, draw, onStop }) {
+export function AgentCard({ item, inside, draw, onStop, onLoad }) {
+  const [open, setOpen] = useState(false);
+  // what it did is not sent until the card is opened (and again after a reconnect)
+  const missing = !!item.inside && !item.inside.loaded;
+  useEffect(() => { if (open && missing) onLoad(item.id); }, [open, missing]); // eslint-disable-line react-hooks/exhaustive-deps
   const running = item.status === 'running';
   const answered = inside.some((i) => i.kind === 'assistant');
   return <Trace className={`msg-agentcall ${item.status} rounded-md border border-l-2 border-l-claude bg-card`}>
-    <TraceCollapsible>
+    <TraceCollapsible open={open} onOpenChange={setOpen}>
       <TraceCollapsibleTrigger className="w-full gap-2 px-2.5 py-2 text-left font-mono text-xs hover:bg-accent">
         <Bot className="size-4 shrink-0 text-claude" aria-hidden="true"/>
         <span className="flex min-w-0 flex-1 flex-col">
@@ -94,9 +98,10 @@ export function AgentCard({ item, inside, draw, onStop }) {
       <TraceCollapsibleContent>
         <div className="flex flex-col gap-1.5 px-2.5 pb-2.5">
           {item.agent.prompt && <pre className="agent-prompt max-h-32 overflow-auto rounded-md border border-dashed p-2 font-mono text-xs whitespace-pre-wrap text-muted-foreground">{item.agent.prompt}</pre>}
+          {missing && <p className="text-xs text-muted-foreground" role="status">Loading what it did…</p>}
           {inside.map((i) => <div key={i.id}>{draw(i)}</div>)}
           {!answered && item.output && <pre className="max-h-72 overflow-auto font-mono text-xs whitespace-pre-wrap">{item.output}</pre>}
-          {!inside.length && !item.output && <p className="text-xs text-muted-foreground">Nothing to show yet.</p>}
+          {!missing && !inside.length && !item.output && <p className="text-xs text-muted-foreground">Nothing to show yet.</p>}
         </div>
       </TraceCollapsibleContent>
     </TraceCollapsible>

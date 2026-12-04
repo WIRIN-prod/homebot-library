@@ -74,13 +74,22 @@ test('history brings the subagents back, and asks for their messages to be forwa
   assert.equal(options.forwardSubagentText, true);
 });
 
-test('a screen gets the newest messages with everything their subagents did, and the sidebar line is not a subagent’s', async () => {
-  const history = [{ id: 'A', kind: 'tool', name: 'Agent' }, ...Array.from({ length: 900 }, (_, n) => ({ id: `c${n}`, kind: 'assistant', text: 'inner', parent: 'A' })), { id: 'm', kind: 'assistant', text: 'outer' }];
-  const provider = { list: async () => [{ id: 'x', cwd: '/tmp', title: 't', created: 1 }], history: async () => history };
+test('a screen gets the newest messages without what subagents did inside, and asks for that by card', async () => {
+  const history = [{ id: 'A', kind: 'tool', name: 'Agent', agent: {} },
+    ...Array.from({ length: 900 }, (_, n) => ({ id: `c${n}`, kind: n % 2 ? 'tool' : 'assistant', text: 'inner', parent: 'A' })),
+    { id: 'B', kind: 'tool', name: 'Agent', agent: {}, parent: 'A' }, { id: 'b1', kind: 'assistant', text: 'deeper', parent: 'B' },
+    { id: 'm', kind: 'assistant', text: 'outer' }];
+  let reads = 0;
+  const provider = { list: async () => [{ id: 'x', cwd: '/tmp', title: 't', created: 1 }], history: async () => { reads++; return history; } };
   const hub = createHub({ claude: provider }, { cacheMs: 0 });
   let first;
   (await hub.subscribe('claude:x', (e) => { first ||= e; }))();
-  assert.deepEqual([first.items[0].id, first.items.at(-1).id], ['A', 'm']);
-  assert.equal(first.items.filter((i) => i.parent === 'A').length, 200, 'the latest of a long run');
+  assert.deepEqual(first.items.map((i) => i.id), ['A', 'B', 'm'], 'cards stay, so the session panel can list them');
+  assert.deepEqual(first.items[0].inside, { steps: 901, tools: 451 });
+  const inner = await hub.inside('claude:x', 'A');
+  assert.equal(inner.length, 200, 'the latest of a long run');
+  assert.deepEqual([inner.at(-1).id, inner.at(-1).inside], ['B', { steps: 1, tools: 0 }]);
+  assert.deepEqual((await hub.inside('claude:x', 'B')).map((i) => i.id), ['b1']);
+  assert.equal(reads, 1, 'opening a card does not read the transcript again');
   hub.close();
 });

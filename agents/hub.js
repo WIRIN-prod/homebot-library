@@ -5,14 +5,29 @@ const KEEP = 400; // items sent to a screen
 const KEEP_INSIDE = 200; // and of each subagent's own
 const ASK_IN_LIST = 500; // a longer request is only answered in the chat, where all of it shows
 
-// the newest of the conversation, each with what its subagents did
-function recent(items) {
-  const kept = new Set(items.filter((i) => !i.parent).slice(-KEEP).map((i) => i.id));
+const byParent = (items) => {
   const inside = new Map();
-  for (const i of items) if (i.parent) inside.set(i.parent, [...(inside.get(i.parent) || []), i.id]);
-  const walk = (id) => { for (const child of (inside.get(id) || []).slice(-KEEP_INSIDE)) { kept.add(child); walk(child); } };
+  for (const i of items) if (i.parent) inside.set(i.parent, [...(inside.get(i.parent) || []), i]);
+  return inside;
+};
+// a card says how much is inside it, which is only sent when it is opened
+const counted = (item, inside) => {
+  const own = inside.get(item.id);
+  return own ? { ...item, inside: { steps: own.length, tools: own.filter((i) => i.kind === 'tool').length } } : item;
+};
+
+// the newest of the conversation. Cards and background tasks inside a subagent come too, for the session panel
+function recent(items) {
+  const inside = byParent(items);
+  const kept = new Set(items.filter((i) => !i.parent).slice(-KEEP).map((i) => i.id));
+  const walk = (id) => {
+    for (const child of (inside.get(id) || []).slice(-KEEP_INSIDE)) {
+      if (child.agent || child.kind === 'task') kept.add(child.id);
+      walk(child.id);
+    }
+  };
   for (const id of [...kept]) walk(id);
-  return items.filter((i) => kept.has(i.id));
+  return items.filter((i) => kept.has(i.id)).map((i) => counted(i, inside));
 }
 
 export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads = '' } = {}) {
@@ -28,6 +43,8 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
   const live = new Map(), watchers = new Map(), done = new Set();
   let asks = 0, queued = 0;
   const catalogs = new Map(), usages = new Map();
+  const read = new Map(); // the last few transcripts shown, so opening a card does not read one again
+  const remember = (key, items) => { read.delete(key); read.set(key, items); if (read.size > 5) read.delete(read.keys().next().value); };
   let known = () => undefined; // set by the workspace: the conversations that are open sessions
   let ended = () => {}; // told how each reply ended: refused for the usage limit, or not
   const split = (key) => { const at = key.indexOf(':'); return [providers[key.slice(0, at)], key.slice(at + 1), key.slice(0, at)]; };
@@ -343,6 +360,18 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       waiting.resolve(reply);
       askList(chat);
     },
+    // what one subagent did
+    async inside(key, parent) {
+      let items = live.has(key) ? [...live.get(key).items.values()] : read.get(key);
+      if (!items) {
+        await info(key);
+        const [provider, id] = split(key);
+        items = await provider.history(id);
+        remember(key, items);
+      }
+      const inside = byParent(items);
+      return (inside.get(parent) || []).slice(-KEEP_INSIDE).map((i) => counted(i, inside));
+    },
     // sends the current state, then every change; returns the way to stop
     async subscribe(key, fn) {
       const chat = live.get(key);
@@ -352,6 +381,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
         await info(key);
         const [provider, id] = split(key);
         const history = await provider.history(id);
+        remember(key, history);
         const now = live.get(key); // it may have started while we were reading
         first = snapshot(now ? [...now.items.values()] : history, now);
       }

@@ -315,6 +315,13 @@ try {
     await page.reload();
     await pane(page).locator('.msg-agentcall', { hasText: 'Read two files' }).first().waitFor({ timeout: 15000 }); // the panel holds a second one
     await panel.locator('.panel-task').first().waitFor();
+    // after a reload the card's contents are only fetched when it is opened
+    const again = pane(page).locator('.msg-agentcall', { hasText: 'Read two files' }).first();
+    assert.equal(await again.locator('.msg-tool').count(), 0);
+    await again.locator('[data-slot=trace-collapsible-trigger]').first().click();
+    await again.locator('.msg-tool', { hasText: 'a.txt' }).waitFor({ timeout: 8000 });
+    await again.locator('.markdown-body', { hasText: 'Both read: alpha and beta.' }).waitFor();
+    assert.match(await again.innerText(), /2 tools/);
     await page.getByRole('button', { name: 'Session panel' }).click();
     await panel.waitFor({ state: 'detached' });
   });
