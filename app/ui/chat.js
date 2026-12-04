@@ -1,7 +1,7 @@
 'use client';
 
 // One conversation with Claude or Codex: an open session, or a past chat you are reading.
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeHighlight from 'rehype-highlight';
@@ -64,6 +64,17 @@ const markdownFor = (link) => ({
   img: ({ src, alt }) => (/^https?:/i.test(src || '') ? <a href={src} target="_blank" rel="noopener noreferrer">image: {alt || src}</a> : <span>image: {alt}</span>),
 });
 
+// reading a message's formatting is the costly part: only the one whose text changed is read again.
+// cwd is what its paths are resolved from.
+const Markdown = memo(function Markdown({ text, cwd, components }) {
+  return <div className="markdown-body"><ReactMarkdown remarkPlugins={[remarkGfm, linkPaths]} rehypePlugins={[rehypeHighlight]} components={components}>{text}</ReactMarkdown></div>;
+});
+
+// one row of the conversation, redrawn only when something it shows has changed. Redrawing every earlier
+// row for each piece of a reply froze long chats.
+const Row = memo(({ render }) => render(), (a, b) => a.deps.length === b.deps.length && a.deps.every((d, i) => Object.is(d, b.deps[i])));
+Row.displayName = 'Row';
+
 const TRACE = { running: 'running', error: 'error' };
 const copy = (text) => navigator.clipboard?.writeText(text).catch(() => {});
 function Action({ label, onClick, children }) {
@@ -84,7 +95,7 @@ function Item({ item, cwd, onFile, relFor, markdown, onEdit, onRestore, onStopTa
     </MessageContent></Message>;
   }
   if (item.kind === 'note') return <Marker className="msg-note text-xs"><MarkerContent className="whitespace-pre-wrap">{item.text}</MarkerContent></Marker>;
-  if (item.kind === 'assistant') return <Message className="msg-agent group/msg"><MessageContent className="gap-1"><Bubble variant="ghost" className="w-full"><BubbleContent className="w-full"><div className="markdown-body"><ReactMarkdown remarkPlugins={[remarkGfm, linkPaths]} rehypePlugins={[rehypeHighlight]} components={markdown}>{item.text}</ReactMarkdown></div></BubbleContent></Bubble><div className="flex"><Action label="Copy reply" onClick={() => copy(item.text)}><Copy/></Action></div></MessageContent></Message>;
+  if (item.kind === 'assistant') return <Message className="msg-agent group/msg"><MessageContent className="gap-1"><Bubble variant="ghost" className="w-full"><BubbleContent className="w-full"><Markdown text={item.text} cwd={cwd} components={markdown}/></BubbleContent></Bubble><div className="flex"><Action label="Copy reply" onClick={() => copy(item.text)}><Copy/></Action></div></MessageContent></Message>;
   if (item.kind === 'thinking') return <Thinking item={item}/>;
   if (item.kind === 'task') return <Trace className={`msg-task ${item.status}`}>
     <TraceLine status={TRACE[item.status]} className="text-xs"><TraceIcon className="text-claude"><ListTodo/></TraceIcon><TraceTitle><b className="font-semibold">Task</b> {item.text}{item.output && <span className="text-muted-foreground">: {item.output}</span>}</TraceTitle></TraceLine>
@@ -265,6 +276,8 @@ export default function ChatPane({ session, chatId, past, hostRoot, home, onBack
     : <Item item={item} cwd={cwd} onFile={openFile} relFor={relFor} markdown={markdown}
       onEdit={editable ? fork : null} onRestore={editable && provider === 'claude' ? setRestoring : null}
       onStopTask={canStop ? (t) => stopTask(t.task) : null}/>;
+  // a row's items, and what ran inside them
+  const shownBy = (list) => list.flatMap((item) => [item, ...shownBy(inside.get(item.id) || [])]);
   const sessionPanel = (onClose) => <SessionPanel chatId={id} live={!!session} cwd={cwd} round={round} tasks={tasks} plan={planOf(items)} drawTask={draw} onClose={onClose}
     onReview={() => setPanel('changes')} onCompact={() => act(`chats/${id}/control`, { action: 'compact' })}/>;
 
@@ -297,7 +310,8 @@ export default function ChatPane({ session, chatId, past, hostRoot, home, onBack
               {session && !side && <EmptyContent className="gap-1.5">{STARTERS.map((text) => <Button key={text} variant="outline" size="sm" className="starter h-auto w-full justify-start py-2 text-left whitespace-normal" onClick={() => setRestore({ messages: [text] })}>{text}</Button>)}</EmptyContent>}
             </Empty>}
             {rows.map((row, at) => <MessageScrollerItem key={row.id} messageId={row.id}>
-              {row.steps ? <Steps items={row.steps} live={working && at === rows.length - 1} summary={stepSummary(row.steps)} onFile={openFile} relFor={relFor}>{row.steps.map((item) => <div key={item.id}>{draw(item)}</div>)}</Steps> : draw(row.item)}
+              <Row deps={[...shownBy(row.steps || [row.item]), working && at === rows.length - 1, !!editable, id, cwd]}
+                render={() => row.steps ? <Steps items={row.steps} live={working && at === rows.length - 1} summary={stepSummary(row.steps)} onFile={openFile} relFor={relFor}>{row.steps.map((item) => <div key={item.id}>{draw(item)}</div>)}</Steps> : draw(row.item)}/>
             </MessageScrollerItem>)}
             {sending && <MessageScrollerItem key="sending" messageId="sending"><Item item={{ kind: 'user', text: sending }}/></MessageScrollerItem>}
             {(sending || view?.state === 'working') && !view?.asks.length && <Marker className="msg-working" role="status"><MarkerIcon><Spinner/></MarkerIcon><MarkerContent className="shimmer">Working</MarkerContent></Marker>}

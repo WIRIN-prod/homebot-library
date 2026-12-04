@@ -11,6 +11,7 @@ import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectVa
 import SessionRow, { WaitingRow } from './session-row';
 import { Problem, ProjectSelect, useLast } from './forms';
 import { tmux } from '../../lib/terminal/api';
+import { same } from '../../lib/same';
 import { wantsHiddenUpdates } from './agents';
 import { listAgents, STATE_LABEL } from '../../lib/terminal/agents';
 
@@ -18,8 +19,8 @@ import { listAgents, STATE_LABEL } from '../../lib/terminal/agents';
 export function useSessions() {
   const [state, setState] = useState({ sessions: [], loaded: false, error: '' });
   const refresh = useCallback(async () => {
-    try { const sessions = await tmux('/api/sessions'); setState({ sessions, loaded: true, error: '' }); }
-    catch (e) { setState((old) => ({ ...old, error: e.message })); }
+    try { const next = { sessions: await tmux('/api/sessions'), loaded: true, error: '' }; setState((old) => same(old, next)); }
+    catch (e) { setState((old) => same(old, { ...old, error: e.message })); }
   }, []);
   useEffect(() => {
     refresh();

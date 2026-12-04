@@ -1,11 +1,13 @@
 'use client';
 
 // Browsing and reading the library.
-import { Fragment, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { Fragment, memo, useEffect, useId, useMemo, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import rehypeHighlight from 'rehype-highlight';
-import hljs from 'highlight.js';
+import hljs from 'highlight.js/lib/common'; // every language there is would be most of the download
+import dockerfile from 'highlight.js/lib/languages/dockerfile';
+import powershell from 'highlight.js/lib/languages/powershell';
 import { ArrowDownToLine, Copy, FileCode2, FileImage, File, FileText, Folder, FolderOpen, Search, X } from 'lucide-react';
 import { Alert, AlertAction, AlertDescription } from '@/components/ui/alert';
 import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from '@/components/ui/breadcrumb';
@@ -16,6 +18,9 @@ import { InputGroup, InputGroupAddon, InputGroupInput } from '@/components/ui/in
 import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Toggle } from '@/components/ui/toggle';
+
+hljs.registerLanguage('dockerfile', dockerfile);
+hljs.registerLanguage('powershell', powershell);
 
 export const FILE_ICON = { markdown: FileText, code: FileCode2, image: FileImage, file: File };
 const langByExt = {
@@ -111,7 +116,8 @@ function UniversalViewer({ file }) {
   </Empty>;
 }
 
-function Preview({ file, onOpenFile, theme }) {
+// redrawn only for another file or theme, so images and diagrams are not rebuilt under your eyes
+const Preview = memo(function Preview({ file, onOpenFile, theme }) {
   const base = parentOf(file.path);
   const toRootPath = (value) => {
     try {
@@ -136,7 +142,7 @@ function Preview({ file, onOpenFile, theme }) {
     table({children,...props}){return <div className="table-wrap"><table {...props}>{children}</table></div>},
     pre({children,...props}){const child=Array.isArray(children)?children[0]:children;const classes=child?.props?.className||'';if(/language-mermaid/.test(classes)){const source=String(child.props.children||'').replace(/\n$/,'');return <MermaidBlock source={source} theme={theme}/>};return <pre {...props}>{children}</pre>},
   }}>{file.content}</ReactMarkdown></div>;
-}
+}, (a, b) => a.file === b.file && a.theme === b.theme);
 
 const CELL = 'px-2 py-2 whitespace-nowrap text-muted-foreground @max-lg:hidden';
 const BROWSER_VIEWED = ['.pdf','.mp4','.m4v','.webm','.mov','.ogv','.mp3','.m4a','.wav','.ogg','.oga','.flac','.aac','.opus','.html','.htm','.docx','.xlsx','.pptx'];
