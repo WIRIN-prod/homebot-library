@@ -315,8 +315,32 @@ try {
     await page.reload();
     await pane(page).locator('.msg-agentcall', { hasText: 'Read two files' }).first().waitFor({ timeout: 15000 }); // the panel holds a second one
     await panel.locator('.panel-task').first().waitFor();
+    // after a reload the card's contents are only fetched when it is opened
+    const again = pane(page).locator('.msg-agentcall', { hasText: 'Read two files' }).first();
+    assert.equal(await again.locator('.msg-tool').count(), 0);
+    await again.locator('[data-slot=trace-collapsible-trigger]').first().click();
+    await again.locator('.msg-tool', { hasText: 'a.txt' }).waitFor({ timeout: 8000 });
+    await again.locator('.markdown-body', { hasText: 'Both read: alpha and beta.' }).waitFor();
+    assert.match(await again.innerText(), /2 tools/);
     await page.getByRole('button', { name: 'Session panel' }).click();
     await panel.waitFor({ state: 'detached' });
+  });
+  await check('a long chat opens at its newest messages and fetches older ones when you scroll up', async () => {
+    await send(page, 'flood');
+    await said(page, 'flood line 150.');
+    await page.reload();
+    await said(page, 'flood line 150.');
+    const first = pane(page).locator('.msg-agent', { hasText: /flood line 1\./ });
+    assert.equal(await first.count(), 0, 'not sent at first');
+    await pane(page).locator('.older-messages').waitFor();
+    for (let turn = 0; turn < 8 && !(await first.count()); turn++) {
+      await pane(page).locator('[data-slot=message-scroller-viewport]').evaluate((el) => el.scrollTo({ top: 0 }));
+      await page.waitForTimeout(900);
+    }
+    await first.waitFor();
+    // what you were reading stays put: the view did not jump back to the top of what arrived
+    assert.equal(await pane(page).locator('.older-messages').count(), 0);
+    await pane(page).locator('[data-slot=message-scroller-viewport]').evaluate((el) => el.scrollTo({ top: el.scrollHeight }));
   });
   await check('Customize: add and remove an MCP server without showing its secret; plugins and skills', async () => {
     await page.getByRole('button', { name: 'Customize' }).click();
@@ -367,6 +391,9 @@ try {
     await page.locator('.changes').waitFor({ state: 'detached' });
   });
   await check('restore files, edit and resend, fork, side chat', async () => {
+    // the chat is long by now: let the scroll to the button finish before clicking where it is
+    await mine('edit the note again').scrollIntoViewIfNeeded();
+    await page.waitForTimeout(1000);
     await mine('edit the note again').getByRole('button', { name: /Restore files/ }).click({ force: true });
     await dialog(page).getByText('note.md').waitFor({ timeout: 8000 });
     await dialog(page).getByRole('button', { name: 'Restore files' }).click();

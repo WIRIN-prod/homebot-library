@@ -139,6 +139,29 @@ function Ask({ ask, onAnswer }) {
 
 // session: an open one (you can write), or null for a past chat; past: that chat's details when known
 // side: a side chat, shown in a sheet over the chat it was forked from
+// loads the page before when scrolled to, or on a click
+function Older({ onLoad }) {
+  const [busy, setBusy] = useState(false);
+  const here = useRef(null);
+  const load = useRef(null);
+  load.current = async () => {
+    if (busy) return;
+    setBusy(true);
+    await onLoad();
+    setBusy(false);
+  };
+  useEffect(() => {
+    let seen;
+    // not at once: a chat starts at the top for a moment before it jumps to the end
+    const timer = setTimeout(() => {
+      seen = new IntersectionObserver(([entry]) => entry.isIntersecting && load.current());
+      seen.observe(here.current);
+    }, 600);
+    return () => { clearTimeout(timer); seen?.disconnect(); };
+  }, []);
+  return <Button ref={here} variant="ghost" size="sm" className="older-messages self-center" disabled={busy} onClick={() => load.current()}>{busy ? 'Loading…' : 'Show older messages'}</Button>;
+}
+
 export default function ChatPane({ session, chatId, past, hostRoot, home, onBack, onShowFiles, onReopen, onOpenSession, refresh, nav, side }) {
   const [view, setView] = useState(null);
   const [started, setStarted] = useState('');
@@ -271,8 +294,12 @@ export default function ChatPane({ session, chatId, past, hostRoot, home, onBack
   const canStop = session && provider === 'claude';
   const stopTask = (task) => act(`chats/${id}/control`, { action: 'stopTask', args: { task } });
   const relFor = (file) => libraryPath(hostRoot, file, cwd);
+  const loadInside = (parent) => agentApi(`chats/${id}/inside?parent=${encodeURIComponent(parent)}`)
+    .then((r) => setView((old) => applyEvent(old, { type: 'inside', parent, items: r.items })), (e) => setError(e.message));
+  const loadOlder = () => agentApi(`chats/${id}/older?before=${encodeURIComponent(view.older)}`)
+    .then((r) => setView((old) => applyEvent(old, { type: 'older', ...r })), (e) => setError(e.message));
   const draw = (item) => item.agent
-    ? <AgentCard item={item} inside={inside.get(item.id) || []} draw={draw} onStop={canStop ? stopTask : null}/>
+    ? <AgentCard item={item} inside={inside.get(item.id) || []} draw={draw} onStop={canStop ? stopTask : null} onLoad={loadInside}/>
     : <Item item={item} cwd={cwd} onFile={openFile} relFor={relFor} markdown={markdown}
       onEdit={editable ? fork : null} onRestore={editable && provider === 'claude' ? setRestoring : null}
       onStopTask={canStop ? (t) => stopTask(t.task) : null}/>;
@@ -309,6 +336,7 @@ export default function ChatPane({ session, chatId, past, hostRoot, home, onBack
               <EmptyHeader><EmptyMedia variant="icon"><AgentIcon className={agentTone}/></EmptyMedia><EmptyTitle className="wrap-anywhere">{PROVIDERS[provider]} is ready in <span className="font-mono text-link">{libraryPath(hostRoot, cwd) || cwd}</span></EmptyTitle></EmptyHeader>
               {session && !side && <EmptyContent className="gap-1.5">{STARTERS.map((text) => <Button key={text} variant="outline" size="sm" className="starter h-auto w-full justify-start py-2 text-left whitespace-normal" onClick={() => setRestore({ messages: [text] })}>{text}</Button>)}</EmptyContent>}
             </Empty>}
+            {view?.older && <Older key={view.older} onLoad={loadOlder}/>}
             {rows.map((row, at) => <MessageScrollerItem key={row.id} messageId={row.id}>
               <Row deps={[...shownBy(row.steps || [row.item]), working && at === rows.length - 1, !!editable, id, cwd]}
                 render={() => row.steps ? <Steps items={row.steps} live={working && at === rows.length - 1} summary={stepSummary(row.steps)} onFile={openFile} relFor={relFor}>{row.steps.map((item) => <div key={item.id}>{draw(item)}</div>)}</Steps> : draw(row.item)}/>
@@ -343,6 +371,7 @@ export default function ChatPane({ session, chatId, past, hostRoot, home, onBack
             {percent !== null && <button type="button" className="context-meter shrink-0 cursor-pointer text-xs text-muted-foreground hover:underline" onClick={() => setPanel('context')} aria-label={`Context ${percent}% used`}>{percent}% context</button>}
             {running > 0 && <button type="button" className="tasks-running shrink-0 cursor-pointer text-xs text-link hover:underline" onClick={() => showPanel(true)}>{running} {running === 1 ? 'task' : 'tasks'} running</button>}
           </> }}/>
+        : past?.archived ? <p className="self-center text-center text-sm text-muted-foreground">The original chat was deleted. This copy can only be read.</p>
         : <Button variant="outline" className="self-center" onClick={onReopen}><RotateCcw data-icon="inline-start"/>Reopen as session</Button>}
     </div>
     </div>

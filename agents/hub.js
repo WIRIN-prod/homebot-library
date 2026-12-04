@@ -1,21 +1,41 @@
 // The live chats. Providers own the history; this only holds what is running or waiting for you.
 import { fail } from './check.js';
 
-const KEEP = 400; // items sent to a screen
+const PAGE = 100; // messages and steps sent to a screen at a time
 const KEEP_INSIDE = 200; // and of each subagent's own
 const ASK_IN_LIST = 500; // a longer request is only answered in the chat, where all of it shows
+const GONE = 'The original chat was deleted, so this copy can only be read.';
 
-// the newest of the conversation, each with what its subagents did
-function recent(items) {
-  const kept = new Set(items.filter((i) => !i.parent).slice(-KEEP).map((i) => i.id));
+const byParent = (items) => {
   const inside = new Map();
-  for (const i of items) if (i.parent) inside.set(i.parent, [...(inside.get(i.parent) || []), i.id]);
-  const walk = (id) => { for (const child of (inside.get(id) || []).slice(-KEEP_INSIDE)) { kept.add(child); walk(child); } };
+  for (const i of items) if (i.parent) inside.set(i.parent, [...(inside.get(i.parent) || []), i]);
+  return inside;
+};
+// a card says how much is inside it, which is only sent when it is opened
+const counted = (item, inside) => {
+  const own = inside.get(item.id);
+  return own ? { ...item, inside: { steps: own.length, tools: own.filter((i) => i.kind === 'tool').length } } : item;
+};
+
+// one page of the conversation: the newest, or what came before `before`.
+// Cards and background tasks inside a subagent come too, for the session panel
+function page(items, before) {
+  const inside = byParent(items);
+  const tops = items.filter((i) => !i.parent);
+  const end = before ? Math.max(tops.findIndex((i) => i.id === before), 0) : tops.length;
+  const start = Math.max(end - PAGE, 0);
+  const kept = new Set(tops.slice(start, end).map((i) => i.id));
+  const walk = (id) => {
+    for (const child of (inside.get(id) || []).slice(-KEEP_INSIDE)) {
+      if (child.agent || child.kind === 'task') kept.add(child.id);
+      walk(child.id);
+    }
+  };
   for (const id of [...kept]) walk(id);
-  return items.filter((i) => kept.has(i.id));
+  return { items: items.filter((i) => kept.has(i.id)).map((i) => counted(i, inside)), older: start ? tops[start].id : '' };
 }
 
-export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads = '' } = {}) {
+export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads = '', store = null, quietMs = 120_000 } = {}) {
   const lists = new Map();
   const listed = (name) => {
     const hit = lists.get(name);
@@ -28,11 +48,14 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
   const live = new Map(), watchers = new Map(), done = new Set();
   let asks = 0, queued = 0;
   const catalogs = new Map(), usages = new Map();
+  const read = new Map(); // the last chats shown, newest last
+  const remember = (key, version, items) => { read.delete(key); read.set(key, { version, items }); if (read.size > 20) read.delete(read.keys().next().value); };
+  let syncing = false;
   let known = () => undefined; // set by the workspace: the conversations that are open sessions
   let ended = () => {}; // told how each reply ended: refused for the usage limit, or not
   const split = (key) => { const at = key.indexOf(':'); return [providers[key.slice(0, at)], key.slice(at + 1), key.slice(0, at)]; };
   const tell = (key, event) => { if (key) for (const fn of watchers.get(key) || []) fn(event); };
-  const snapshot = (items, chat) => ({ type: 'snapshot', items: recent(items), queue: chat?.queue || [], asks: chat ? [...chat.asks.values()].map((a) => a.ask) : [], state: chat?.working ? 'working' : 'idle', mode: chat?.mode || 'ask' });
+  const snapshot = (items, chat) => ({ type: 'snapshot', ...page(items), queue: chat?.queue || [], asks: chat ? [...chat.asks.values()].map((a) => a.ask) : [], state: chat?.working ? 'working' : 'idle', mode: chat?.mode || 'ask' });
   const askList = (chat) => tell(chat.key, { type: 'asks', asks: [...chat.asks.values()].map((a) => a.ask) });
 
   async function info(key) {
@@ -40,9 +63,43 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
     const pinned = provider && known(key);
     if (pinned) return { ...pinned, id, provider: name };
     const found = provider && (await provider.list()).find((c) => c.id === id);
-    if (!found) throw fail(404, 'No such chat.');
-    return { ...found, provider: name };
+    if (found) return { ...found, provider: name };
+    const copy = provider && await db('chat', key); // older than the agent lists, or deleted by it
+    if (!copy) throw fail(404, 'No such chat.');
+    return { ...copy, provider: name, ...(copy.gone ? { archived: true } : {}) };
   }
+
+  // without the database, or with it down, everything still comes from the agents' files
+  async function db(what, ...args) {
+    if (!store) return null;
+    try { return await store[what](...args); }
+    catch (e) { console.error(`database: ${e.message}`); return null; }
+  }
+  // which state the agent's own record is in: '' unknown, null deleted
+  async function version(key) {
+    const [provider, id] = split(key);
+    try { return provider.version ? await provider.version(id) : ''; }
+    catch { return ''; }
+  }
+  // a chat that is not running: from memory, then the database, then the agent's files
+  async function history(key) {
+    const now = await version(key);
+    const cached = read.get(key);
+    if (cached && now && cached.version === now) return cached.items;
+    const copy = now !== '' && await db('load', key, now ?? undefined);
+    if (copy) { remember(key, now, copy); return copy; }
+    const [provider, id] = split(key);
+    const items = await provider.history(id);
+    remember(key, now, items);
+    if (now && store) info(key).then((meta) => db('save', key, meta, now, items), () => {}); // not waited for
+    return items;
+  }
+  const itemsOf = async (key) => {
+    if (live.has(key)) return [...live.get(key).items.values()];
+    if (read.has(key)) return read.get(key).items;
+    await info(key);
+    return history(key);
+  };
 
   function settle(chat) {
     chat.working = false;
@@ -185,14 +242,14 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
   async function load(key) {
     let chat = live.get(key);
     const found = await info(key);
+    if (found.archived) throw fail(410, GONE);
     if (!chat) {
-      const [provider, id] = split(key);
       chat = live.get(key) || blank(found.provider, found.cwd, found.mode || 'ask', found.model || '', found.effort || '');
       Object.assign(chat, { key, title: found.title, created: found.created });
-      const history = await provider.history(id);
+      const items = await history(key);
       if (live.has(key)) chat = live.get(key); // another request got here first: share its chat
       else {
-        for (const it of history) chat.items.set(it.id, it);
+        for (const it of items) chat.items.set(it.id, { ...it });
         live.set(key, chat);
       }
     }
@@ -235,6 +292,9 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       }));
       for (const [key, chat] of live) {
         chats.set(key, { title: chat.title || [...chat.items.values()].find((i) => i.kind === 'user')?.text.slice(0, 80) || 'New chat', created: chat.created, ...chats.get(key), id: key, provider: chat.provider, cwd: chat.cwd, updated: chat.updated, ...this.state(key) });
+      }
+      for (const c of await db('archived') || []) {
+        if (!chats.has(c.key) && providers[c.provider]) chats.set(c.key, { id: c.key, provider: c.provider, cwd: c.cwd, title: c.title, created: c.created, updated: c.created, archived: true, state: 'idle', line: '' });
       }
       // newest conversation first, by when it began: rows never move just because you opened one
       return { chats: [...chats.values()].sort((a, b) => b.created - a.created), errors };
@@ -343,6 +403,41 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       waiting.resolve(reply);
       askList(chat);
     },
+    // what one subagent did
+    async inside(key, parent) {
+      const inside = byParent(await itemsOf(key));
+      return (inside.get(parent) || []).slice(-KEEP_INSIDE).map((i) => counted(i, inside));
+    },
+    async older(key, before) { return page(await itemsOf(key), before); },
+    // copies into the database whatever is new or changed, one chat at a time; returns how many
+    async sync() {
+      if (!store || syncing) return 0;
+      syncing = true;
+      let copied = 0;
+      try {
+        const kept = await db('kept');
+        if (!kept) return 0;
+        const seen = new Set();
+        for (const [name, provider] of Object.entries(providers)) {
+          let chats;
+          try { chats = await (provider.all ? provider.all() : provider.list()); }
+          catch { continue; } // signed out, say
+          for (const c of chats) {
+            const key = `${name}:${c.id}`;
+            seen.add(key);
+            if (live.get(key)?.working || Date.now() - c.updated < quietMs) continue; // still being written
+            try {
+              const now = await version(key);
+              if (!now || (await store.chat(key))?.version === now) continue;
+              await store.save(key, { ...c, provider: name }, now, await provider.history(c.id));
+              copied++;
+            } catch (e) { console.error(`copying ${key}: ${e.message}`); }
+          }
+        }
+        for (const key of kept) if (!seen.has(key) && split(key)[0] && await version(key) === null) await db('gone', key);
+      } finally { syncing = false; }
+      return copied;
+    },
     // sends the current state, then every change; returns the way to stop
     async subscribe(key, fn) {
       const chat = live.get(key);
@@ -350,10 +445,9 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       if (chat) first = snapshot([...chat.items.values()], chat);
       else {
         await info(key);
-        const [provider, id] = split(key);
-        const history = await provider.history(id);
+        const items = await history(key);
         const now = live.get(key); // it may have started while we were reading
-        first = snapshot(now ? [...now.items.values()] : history, now);
+        first = snapshot(now ? [...now.items.values()] : items, now);
       }
       done.delete(key);
       if (!watchers.has(key)) watchers.set(key, new Set());

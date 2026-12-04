@@ -74,6 +74,18 @@ export function codexProvider(server = rpc()) {
       const { data } = await server.call('thread/list', { limit: 60 });
       return data.map((t) => ({ id: t.id, title: t.name || t.preview || 'Conversation', cwd: t.cwd, created: t.createdAt * 1000, updated: t.updatedAt * 1000 }));
     },
+    async all() {
+      const found = [];
+      let cursor;
+      do {
+        const page = await server.call('thread/list', { limit: 100, ...(cursor ? { cursor } : {}) });
+        found.push(...page.data.map((t) => ({ id: t.id, title: t.name || t.preview || 'Conversation', cwd: t.cwd, created: t.createdAt * 1000, updated: t.updatedAt * 1000 })));
+        cursor = page.nextCursor;
+      } while (cursor);
+      return found;
+    },
+    // a failure here only means "unknown": Codex chats are never taken for deleted
+    async version(id) { return `1:${(await server.call('thread/read', { threadId: id, includeTurns: false })).thread.updatedAt}`; },
     async history(id) {
       const { thread } = await server.call('thread/read', { threadId: id, includeTurns: true });
       return thread.turns.flatMap((t) => t.items.map(codexItem)).filter(Boolean);

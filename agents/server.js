@@ -11,6 +11,8 @@ import { claudeProvider } from './claude.js';
 import { codexProvider } from './codex.js';
 import { fakeProvider, fakeRun } from './fake.js';
 import { createWorkspace } from './workspace.js';
+import { createStore } from './store.js';
+import { readHistory } from './history-worker.js';
 import { fail, isFolder, MODES } from './check.js';
 import { changes, findFiles, saveUpload, uploaded } from './folder.js';
 
@@ -93,7 +95,7 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
       if (action === 'close') { workspace.closeSession(id); return send(res, 200, {}); }
       return send(res, 200, { session: workspace.updateSession(id, b) });
     }
-    const m = url.pathname.match(/^\/api\/chats\/((?:claude|codex):[\w-]{1,100})\/(events|stop|answer|unqueue|restart|control)$/);
+    const m = url.pathname.match(/^\/api\/chats\/((?:claude|codex):[\w-]{1,100})\/(events|inside|older|stop|answer|unqueue|restart|control)$/);
     if (!m) throw fail(404, 'Not found.');
     const [, id, action] = m;
     if (action === 'events' && get) {
@@ -107,6 +109,8 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
       res.on('close', () => { clearInterval(ping); stop(); });
       return;
     }
+    if (action === 'older' && get) return send(res, 200, await hub.older(id, url.searchParams.get('before') || ''));
+    if (action === 'inside' && get) return send(res, 200, { items: await hub.inside(id, url.searchParams.get('parent') || '') });
     if (!post) throw fail(404, 'Not found.');
     const b = await body(req);
     if (action === 'stop') return send(res, 200, hub.stop(id));
@@ -134,7 +138,12 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const fake = process.env.AGENTS_FAKE === '1';
   const uploads = process.env.AGENTS_UPLOADS || UPLOADS;
-  const hub = createHub(fake ? { claude: fakeProvider('claude'), codex: fakeProvider('codex') } : { claude: claudeProvider(), codex: codexProvider() }, { uploads });
+  const store = process.env.DATABASE_URL ? createStore(process.env.DATABASE_URL) : null;
+  const hub = createHub(fake ? { claude: fakeProvider('claude'), codex: fakeProvider('codex') } : { claude: { ...claudeProvider(), history: readHistory }, codex: codexProvider() }, { uploads, store });
+  if (store) { // new and changed chats are copied shortly after they go quiet
+    setTimeout(() => hub.sync(), 10_000).unref();
+    setInterval(() => hub.sync(), 120_000).unref();
+  }
   const port = Number(process.env.AGENTS_PORT) || 7690;
   const workspace = createWorkspace({ hub,
     file: process.env.AGENTS_STATE || path.join(os.homedir(), '.config/homebot/workspace.json'),

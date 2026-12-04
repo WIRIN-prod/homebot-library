@@ -59,6 +59,7 @@ export function fakeProvider(name) {
       chats.set(copy.id, copy);
       return copy.id;
     },
+    async version(id) { const c = chats.get(id); return c ? `${c.updated}:${JSON.stringify([...c.items.values()]).length}` : ''; },
     async history(id) { return [...(chats.get(id)?.items.values() || [])]; },
     async open({ id, cwd, emit, ask }) {
       const chatId = id || `${name}-${Date.now().toString(36)}-${++n}`;
@@ -78,6 +79,10 @@ export function fakeProvider(name) {
           if (/slowly/.test(text)) await new Promise((r) => setTimeout(r, 250));
           say('You have hit your session limit.');
           emit({ type: 'limit', resets: Date.now() + 3_600_000 });
+          return emit({ type: 'state', state: 'idle' });
+        }
+        if (/flood/.test(text)) {
+          for (let k = 1; k <= 150; k++) item({ id: `fl${++n}`, kind: 'assistant', text: `flood line ${k}.` });
           return emit({ type: 'state', state: 'idle' });
         }
         if (/subagent/.test(text)) {

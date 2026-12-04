@@ -34,6 +34,8 @@ cd agents && npm install
 mkdir -p ~/.config/homebot
 printf 'AGENTS_KEY=%s\n' "$(openssl rand -hex 32)" > ~/.config/homebot/agents.env
 chmod 600 ~/.config/homebot/agents.env      # put the same AGENTS_KEY line in .env
+# optional, recommended: the database copy of the chats (the `db` service). Add DB_PASSWORD to .env, then:
+echo 'DATABASE_URL=postgres://homebot:THE_SAME_DB_PASSWORD@127.0.0.1:15433/homebot' >> ~/.config/homebot/agents.env
 cp homebot-agents.service ~/.config/systemd/user/
 systemctl --user daemon-reload && systemctl --user enable --now homebot-agents
 ```
@@ -41,6 +43,7 @@ systemctl --user daemon-reload && systemctl --user enable --now homebot-agents
 - Sign-in to Homebot unlocks the agents, which can run commands on this machine. The passphrase must be at least 16 characters.
 - Restarting the service stops replies in progress. Conversations can be continued.
 - Close a conversation in the terminal before continuing it in a chat.
+- **Database copy:** with `DATABASE_URL` set, new and changed chats are copied into Postgres a few minutes after they go quiet, so they open without re-reading their files. A chat whose file Claude later deletes stays in History, read-only. The copy holds everything said in your chats, secrets included; it listens on this machine only and is not backed up. Without it, or when it is down, chats are read from the agents' files.
 - Claude: SDK use with a Claude plan signed in on your own machine is billed as Anthropic's help pages describe, and that can change. Do not offer your plan to other people; anyone else running this should use their own sign-in or API key, within Anthropic's terms.
 
 ### Subagents and the session panel

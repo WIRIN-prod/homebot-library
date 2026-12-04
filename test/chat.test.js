@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyEvent, libraryPath, linkTarget } from '../lib/chat.js';
+import { agentStats, applyEvent, libraryPath, linkTarget } from '../lib/chat.js';
 
 test('live events build up the conversation', () => {
   let v = applyEvent(null, { type: 'snapshot', items: [{ id: 'a', kind: 'user', text: 'hi' }], asks: [], state: 'idle', mode: 'ask' });
@@ -31,4 +31,26 @@ test('links: web ones open outside, file ones open in the library, anything else
   assert.deepEqual(linkTarget('/home/w1', '/etc/passwd', ''), {});
   assert.deepEqual(linkTarget('/home/w1', '', '/home/w1'), {});
   assert.deepEqual(linkTarget('/home/w1', '//evil.example/x', '/home/w1'), {});
+});
+
+test('what a subagent did is merged in when its card is opened, and the count survives updates', () => {
+  const card = { id: 'A', kind: 'tool', agent: {}, status: 'running', inside: { steps: 2, tools: 2 } };
+  let view = applyEvent(null, { type: 'snapshot', items: [card], asks: [], state: 'working', mode: 'ask' });
+  view = applyEvent(view, { type: 'item', item: { id: 'c3', kind: 'tool', parent: 'A' } }); // arrives live, before opening
+  view = applyEvent(view, { type: 'inside', parent: 'A', items: [{ id: 'c1', kind: 'tool', parent: 'A' }, { id: 'c2', kind: 'tool', parent: 'A' }] });
+  assert.deepEqual(view.items.map((i) => i.id), ['A', 'c1', 'c2', 'c3']);
+  assert.equal(view.items[0].inside.loaded, true);
+  view = applyEvent(view, { type: 'item', item: { id: 'A', kind: 'tool', agent: {}, status: 'ok' } });
+  assert.equal(view.items[0].inside.steps, 2);
+  assert.equal(agentStats(view.items[0], []), '2 tools');
+});
+
+test('older messages go in front, and stay through a reconnect', () => {
+  const snap = (ids, older) => ({ type: 'snapshot', items: ids.map((id) => ({ id })), older, asks: [], state: 'idle', mode: 'ask' });
+  let view = applyEvent(null, snap(['c', 'd'], 'c'));
+  assert.equal(view.older, 'c');
+  view = applyEvent(view, { type: 'older', items: [{ id: 'a' }, { id: 'b' }], older: '' });
+  assert.deepEqual([view.items.map((i) => i.id), view.older], [['a', 'b', 'c', 'd'], '']);
+  view = applyEvent(view, snap(['c', 'd', 'e'], 'c'));
+  assert.deepEqual([view.items.map((i) => i.id), view.older], [['a', 'b', 'c', 'd', 'e'], '']);
 });
