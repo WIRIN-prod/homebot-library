@@ -94,13 +94,25 @@ function parseDelimited(source, delimiter) {
 
 const FRAME = 'h-[70dvh] w-full rounded-lg border bg-muted';
 
+// a web page, rendered: its scripts run, walled off from Homebot. The internet is reached only if you ask.
+function Page({ file }) {
+  const [online, setOnline] = useState(false);
+  return <div className="flex flex-col gap-2">
+    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+      <span>{online ? 'This page can now reach the internet.' : 'Fonts or styles from the internet are not loaded.'}</span>
+      <Button variant="outline" size="xs" onClick={() => setOnline(!online)} aria-pressed={online}>{online ? 'Block the internet' : 'Load from the internet'}</Button>
+    </div>
+    <iframe key={String(online)} className="page-frame h-[75dvh] w-full rounded-lg border bg-white" src={`/api/page?path=${encodeURIComponent(file.path)}${online ? '&online=1' : ''}`} title={file.name} sandbox="allow-scripts"/>
+  </div>;
+}
+
 function UniversalViewer({ file }) {
   const extension=ext(file.name);
   const raw=`/api/raw?path=${encodeURIComponent(file.path)}`;
   if(extension==='.pdf') return <iframe className={FRAME} src={raw} title={file.name}/>
   if(['.mp4','.m4v','.webm','.mov','.ogv'].includes(extension)) return <video className="max-h-[70dvh] w-full rounded-lg" src={raw} controls preload="metadata"/>;
   if(['.mp3','.m4a','.wav','.ogg','.oga','.flac','.aac','.opus'].includes(extension)) return <audio className="w-full" src={raw} controls preload="metadata"/>;
-  if(['.html','.htm'].includes(extension)) return <iframe className={FRAME} src={raw} title={file.name} sandbox=""/>;
+  if(['.html','.htm'].includes(extension)) return <Page key={file.path} file={file}/>;
   if(['.csv','.tsv'].includes(extension)) {
     const rows=parseDelimited(file.content,extension==='.tsv'?'\t':',');
     return <div className="overflow-hidden rounded-lg border"><div className="border-b px-3 py-2 text-xs text-muted-foreground">{Math.max(0,rows.length-1)} rows · {rows[0]?.length||0} columns</div><div className="max-h-[70dvh] overflow-auto"><table className="csv-table"><thead><tr>{(rows[0]||[]).map((value,index)=><th key={index}>{value||`Column ${index+1}`}</th>)}</tr></thead><tbody>{rows.slice(1,1501).map((line,row)=><tr key={row}>{(rows[0]||[]).map((_,column)=><td key={column}>{line[column]||''}</td>)}</tr>)}</tbody></table></div></div>;
@@ -228,7 +240,7 @@ export default function Files({ path: folderPath, filePath, hidden, theme, onNav
             <CardDescription className="wrap-anywhere">{parentOf(file.path)||'Library'} · {niceBytes(file.size)}</CardDescription>
             <CardAction className="flex gap-1">
               {file.kind==='markdown'&&<Tabs value={sourceMode?'source':'read'} onValueChange={(v)=>setSourceMode(v==='source')}><TabsList><TabsTrigger value="read">Read</TabsTrigger><TabsTrigger value="source">Source</TabsTrigger></TabsList></Tabs>}
-              {['code','markdown'].includes(file.kind)&&<Button variant="outline" size="icon" onClick={()=>copy(file.content,'File content copied')} aria-label="Copy file contents" title="Copy file contents"><Copy/></Button>}
+              {file.content&&<Button variant="outline" size="icon" onClick={()=>copy(file.content,'File content copied')} aria-label="Copy file contents" title="Copy file contents"><Copy/></Button>}
               <Button variant="outline" size="icon" onClick={downloadCurrent} aria-label="Download this file" title="Download this file"><ArrowDownToLine/></Button>
               <Button variant="ghost" size="icon" onClick={()=>copy(file.path,'Path copied')} aria-label="Copy file path" title="Copy file path"><FileText/></Button>
             </CardAction>
