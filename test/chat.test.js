@@ -44,3 +44,13 @@ test('what a subagent did is merged in when its card is opened, and the count su
   assert.equal(view.items[0].inside.steps, 2);
   assert.equal(agentStats(view.items[0], []), '2 tools');
 });
+
+test('older messages go in front, and stay through a reconnect', () => {
+  const snap = (ids, older) => ({ type: 'snapshot', items: ids.map((id) => ({ id })), older, asks: [], state: 'idle', mode: 'ask' });
+  let view = applyEvent(null, snap(['c', 'd'], 'c'));
+  assert.equal(view.older, 'c');
+  view = applyEvent(view, { type: 'older', items: [{ id: 'a' }, { id: 'b' }], older: '' });
+  assert.deepEqual([view.items.map((i) => i.id), view.older], [['a', 'b', 'c', 'd'], '']);
+  view = applyEvent(view, snap(['c', 'd', 'e'], 'c'));
+  assert.deepEqual([view.items.map((i) => i.id), view.older], [['a', 'b', 'c', 'd', 'e'], '']);
+});

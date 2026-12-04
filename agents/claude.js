@@ -153,6 +153,30 @@ export function claudeProvider(sdk, { home = os.homedir() } = {}) {
       return (await listSessions({ limit: 60 })).filter((s) => s.cwd)
         .map((s) => ({ id: s.sessionId, title: s.customTitle || s.summary || s.firstPrompt || 'Conversation', cwd: s.cwd, created: s.createdAt || s.lastModified, updated: s.lastModified }));
     },
+    // every conversation, not only the newest, for copying into the database
+    async all() {
+      const { listSessions } = await load();
+      return (await listSessions()).filter((s) => s.cwd)
+        .map((s) => ({ id: s.sessionId, title: s.customTitle || s.summary || s.firstPrompt || 'Conversation', cwd: s.cwd, created: s.createdAt || s.lastModified, updated: s.lastModified }));
+    },
+    // size and time of the transcript and its subagents' files; null once deleted. Raise the 1 when claudeReader changes
+    async version(id) {
+      const root = path.join(home, '.claude/projects');
+      for (const dir of await fs.promises.readdir(root)) {
+        let main;
+        try { main = await fs.promises.stat(path.join(root, dir, `${id}.jsonl`)); }
+        catch (e) { if (e.code === 'ENOENT' || e.code === 'ENOTDIR') continue; throw e; }
+        let { size, mtimeMs: at } = main;
+        const inside = path.join(root, dir, id);
+        for (const file of await fs.promises.readdir(inside, { recursive: true }).catch(() => [])) {
+          if (!file.endsWith('.jsonl')) continue;
+          const s = await fs.promises.stat(path.join(inside, file));
+          size += s.size; at = Math.max(at, s.mtimeMs);
+        }
+        return `1:${size}:${Math.round(at)}`;
+      }
+      return null;
+    },
     async history(id) {
       const { getSessionMessages, listSubagents, getSubagentMessages } = await load();
       const items = new Map();

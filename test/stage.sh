@@ -10,6 +10,7 @@ export READER_NAME=homebot-stage-reader CADDY_NAME=homebot-stage-caddy READER_PO
   HOMEBOT_SITES=https://localhost:18444 TMUXLAB_UPSTREAM=127.0.0.1:7682 TMUXLAB_KEY=stage-token-1234 \
   DOCS_PASSWORD=stage-passphrase-0123 AUTH_SECRET=stage-secret-0123456789 DOCS_DIR="${STAGE_DOCS:-$STAGE/docs}" \
   AGENTS_PORT=7691 AGENTS_KEY=stage-agents-key-0123 \
+  DB_NAME=homebot-stage-db DB_PORT=15434 DB_PASSWORD=stage-db-password \
   APK_DIR="${APK_DIR:-$STAGE/apk}"
 compose() { docker compose -p homebot-webos --env-file /dev/null "$@"; }
 engine_start() {
@@ -20,7 +21,7 @@ agents_stop() { [ -f "$STAGE/agents.pid" ] && kill "$(cat "$STAGE/agents.pid")" 
 agents_start() { # stand-in agents: no model, no cost
   agents_stop
   rm -f "$STAGE/workspace.json"
-  AGENTS_FAKE=1 AGENTS_STATE="$STAGE/workspace.json" AGENTS_SEED=/nonexistent AGENTS_UPLOADS="$STAGE/uploads" nohup node agents/server.js > "$STAGE/agents.log" 2>&1 &
+  AGENTS_FAKE=1 DATABASE_URL="postgres://homebot:$DB_PASSWORD@127.0.0.1:$DB_PORT/homebot" AGENTS_STATE="$STAGE/workspace.json" AGENTS_SEED=/nonexistent AGENTS_UPLOADS="$STAGE/uploads" nohup node agents/server.js > "$STAGE/agents.log" 2>&1 &
   echo $! > "$STAGE/agents.pid"
 }
 engine_stop() { [ -f "$STAGE/engine.pid" ] && kill "$(cat "$STAGE/engine.pid")" 2>/dev/null || true; rm -f "$STAGE/engine.pid"; }

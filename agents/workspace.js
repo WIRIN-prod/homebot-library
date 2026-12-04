@@ -131,6 +131,7 @@ export function createWorkspace({ hub, file, seed = '', now = Date.now, every = 
       const open = state.sessions.find((s) => s.chat === chat);
       if (open) return open;
       const found = await hub.info(chat);
+      if (found.archived) throw fail(410, 'The original chat was deleted, so this copy can only be read.');
       return add({ provider: found.provider, cwd: found.cwd, chat, project: holding(found.cwd), name: title(found.title) || LABELS[found.provider], named: true });
     },
     updateSession(id, { name, project: to, mode, model, effort }) {

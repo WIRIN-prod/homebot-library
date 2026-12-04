@@ -23,6 +23,25 @@ services:
       retries: 3
       start_period: 35s
 
+  # a copy of the chats, for the agent service on this machine (see agents/store.js)
+  db:
+    image: postgres:17-alpine
+    container_name: ${DB_NAME:-homebot-db}
+    environment:
+      POSTGRES_USER: homebot
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Add DB_PASSWORD to .env}
+      POSTGRES_DB: homebot
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:${DB_PORT:-15433}:5432"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "homebot"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
   caddy:
     image: caddy:2
     container_name: ${CADDY_NAME:-ignis-caddy}
@@ -44,5 +63,6 @@ services:
     restart: unless-stopped
 
 volumes:
+  db-data:
   caddy-data:
   caddy-config:
