@@ -6,7 +6,7 @@ const nextConfig = {
   serverExternalPackages: ['highlight.js'],
   // pages only: /api/asset and /api/raw set their own sandbox policy
   async headers() {
-    return [{ source: '/', headers: [{ key: 'Content-Security-Policy', value: "frame-ancestors 'self'" }] }];
+    return [{ source: '/', headers: [{ key: 'Content-Security-Policy', value: "frame-ancestors 'self'; frame-src 'self' blob:" }] }];
   },
 };
 
