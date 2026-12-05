@@ -8,7 +8,7 @@ import rehypeHighlight from 'rehype-highlight';
 import hljs from 'highlight.js/lib/common'; // every language there is would be most of the download
 import dockerfile from 'highlight.js/lib/languages/dockerfile';
 import powershell from 'highlight.js/lib/languages/powershell';
-import { ArrowDownToLine, Copy, FileCode2, FileImage, File, FileText, Folder, FolderOpen, Search, X } from 'lucide-react';
+import { ArrowDownToLine, Copy, Eye, EyeOff, FileCode2, FileImage, File, FileText, Folder, FolderOpen, Search, X } from 'lucide-react';
 import { Alert, AlertAction, AlertDescription } from '@/components/ui/alert';
 import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from '@/components/ui/breadcrumb';
 import { Button } from '@/components/ui/button';
@@ -216,7 +216,7 @@ export default function Files({ path: folderPath, filePath, hidden, theme, onNav
       {!file && <InputGroup className="order-last w-full @3xl:order-none @3xl:w-56"><InputGroupInput placeholder="Filter this folder" aria-label="Filter this folder" value={filter} onChange={e=>setFilter(e.target.value)}/><InputGroupAddon><Search/></InputGroupAddon></InputGroup>}
       <div className="flex items-center gap-1">
         {actions?.(path)}
-        <Toggle size="sm" pressed={hidden} onPressedChange={onToggleHidden} aria-label="Hidden files" title="Toggle hidden files">.*</Toggle>
+        <Toggle size="sm" pressed={hidden} onPressedChange={onToggleHidden} aria-label="Hidden files" title="Show hidden files">{hidden ? <Eye/> : <EyeOff/>}</Toggle>
         {onClose && <Button variant="ghost" size="icon-sm" onClick={onClose} aria-label="Close files" title="Close files"><X/></Button>}
       </div>
     </header>

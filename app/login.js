@@ -33,8 +33,8 @@ export default function Login() {
     </div>
     <Card className="w-full max-w-sm">
       <CardHeader className="text-center">
-        <CardTitle>Welcome back</CardTitle>
-        <CardDescription>Your files stay on your server. Sign in to continue.</CardDescription>
+        <CardTitle>Sign in to Homebot</CardTitle>
+        <CardDescription>Your files stay on your server</CardDescription>
       </CardHeader>
       <CardContent>
         <form onSubmit={signIn}>

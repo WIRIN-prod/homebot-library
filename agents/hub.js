@@ -35,6 +35,9 @@ function page(items, before) {
   return { items: items.filter((i) => kept.has(i.id)).map((i) => counted(i, inside)), older: start ? tops[start].id : '' };
 }
 
+// what a list shows under a chat: the words, without the markdown around them
+const plain = (text) => text.replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[*_`#>\[\]]+/g, '').replace(/\s+/g, ' ').trim();
+
 export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads = '', store = null, quietMs = 120_000 } = {}) {
   const lists = new Map();
   const listed = (name) => {
@@ -270,7 +273,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       const asking = chat.asks.values().next().value?.ask;
       const last = [...chat.items.values()].findLast((i) => (i.kind === 'assistant' || i.kind === 'note') && i.text && !i.parent);
       const ask = asking && (({ id, kind, title, detail = '' }) => ({ id, kind, title, ...(detail.length > ASK_IN_LIST ? { long: true } : { detail }) }))(asking);
-      return { state: asking ? 'needs' : chat.working ? 'working' : done.has(key) ? 'done' : 'idle', line: (asking?.questions?.[0]?.question || asking?.detail || last?.text.replace(/[*_`#>\[\]]+/g, '') || '').slice(0, 140), updated: chat.updated, ...(ask ? { ask } : {}) };
+      return { state: asking ? 'needs' : chat.working ? 'working' : done.has(key) ? 'done' : 'idle', line: (asking?.questions?.[0]?.question || asking?.detail || plain(last?.text || '')).slice(0, 140), updated: chat.updated, ...(ask ? { ask } : {}) };
     },
     release(key) {
       const chat = live.get(key);

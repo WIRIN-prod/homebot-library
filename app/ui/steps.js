@@ -22,6 +22,9 @@ function Status({ status }) {
   return status === 'error' ? <X className="size-3.5 text-destructive" aria-label="Failed"/> : <Check className="size-3.5 text-success" aria-label="Done"/>;
 }
 
+// the agent's own bookkeeping tools, said as what they did
+const PLAIN = { TodoWrite: 'Updated the plan', TaskCreate: 'Added a task', TaskUpdate: 'Updated a task', ExitPlanMode: 'Proposed a plan' };
+
 export function Tool({ item, cwd, onFile, relFor }) {
   const [Icon, tone] = KINDS[toolKind(item.name)];
   return <Trace className={`msg-tool ${item.status}`}>
@@ -29,7 +32,7 @@ export function Tool({ item, cwd, onFile, relFor }) {
       <TraceCollapsibleTrigger className={ROW}>
         <TraceLine status={item.status === 'running' ? 'running' : undefined} className="min-w-0 flex-1 text-xs">
           <TraceIcon className={tone}><Icon/></TraceIcon>
-          <TraceTitle><b className="font-semibold text-accent-foreground">{item.name}</b> <span title={item.summary}>{shortened(item.summary, cwd)}</span></TraceTitle>
+          <TraceTitle>{PLAIN[item.name] ? <b className="font-semibold text-accent-foreground">{PLAIN[item.name]}</b> : <><b className="font-semibold text-accent-foreground">{item.name}</b> <span title={item.summary}>{shortened(item.summary, cwd)}</span></>}</TraceTitle>
         </TraceLine>
         <Status status={item.status}/>
       </TraceCollapsibleTrigger>

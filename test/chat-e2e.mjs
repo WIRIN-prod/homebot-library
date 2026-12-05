@@ -342,6 +342,16 @@ try {
     assert.equal(await pane(page).locator('.older-messages').count(), 0);
     await pane(page).locator('[data-slot=message-scroller-viewport]').evaluate((el) => el.scrollTo({ top: el.scrollHeight }));
   });
+  await check('the chat name is whole in its header, and messages are evenly spaced', async () => {
+    const name = pane(page).locator('.chat-head h1');
+    assert.ok(await name.evaluate((el) => el.scrollWidth <= el.clientWidth), 'name not cut short');
+    const gaps = await pane(page).locator('[data-slot=message-scroller-viewport]').evaluate(() => {
+      const items = [...document.querySelectorAll('.chat-pane [data-slot=message-scroller-item]')].slice(-12);
+      // from what you see of one message to the next, leaving out buttons that only show on hover
+      return items.slice(1).map((next, i) => { const seen = items[i].querySelector('.msg-actions')?.previousElementSibling || items[i]; return Math.round(next.getBoundingClientRect().top - seen.getBoundingClientRect().bottom); });
+    });
+    assert.ok(Math.max(...gaps) <= 32 && Math.min(...gaps) >= 20, `gaps: ${gaps}`);
+  });
   await check('Customize: add and remove an MCP server without showing its secret; plugins and skills', async () => {
     await page.getByRole('button', { name: 'Customize' }).click();
     const custom = page.locator('.customize');
@@ -450,6 +460,7 @@ try {
     assert.ok(await phone.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     const box = await pane(phone).getByLabel('Stop', { exact: true }).boundingBox();
     assert.ok(box.y + box.height <= 780 && box.x + box.width <= 390, 'composer is on screen');
+    assert.ok((await pane(phone).locator('.chat-head').boundingBox()).height <= 56, 'the header buttons stay on one line');
     await pane(phone).getByRole('button', { name: 'Deny' }).click();
     await said(phone, 'did not run it');
   });
