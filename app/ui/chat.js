@@ -87,7 +87,7 @@ function Item({ item, cwd, onFile, relFor, markdown, onEdit, onRestore, onStopTa
     return <Message className="msg-user group/msg" align="end"><MessageContent className="items-end gap-1">
       {files.length > 0 && <AttachmentGroup className="max-w-full">{files.map((f) => <Attachment key={f} size="xs" title={f}><AttachmentMedia><FileText/></AttachmentMedia><AttachmentContent><AttachmentTitle>{fileName(f)}</AttachmentTitle></AttachmentContent></Attachment>)}</AttachmentGroup>}
       <Bubble align="end" variant="muted" className="max-w-[85%]"><BubbleContent className="rounded-[10px] rounded-br-sm bg-bubble! whitespace-pre-wrap wrap-anywhere text-accent-foreground">{text}</BubbleContent></Bubble>
-      <div className="flex justify-end">
+      <div className="msg-actions flex justify-end">
         <Action label="Copy message" onClick={() => copy(text)}><Copy/></Action>
         {onEdit && <Action label="Edit and resend (in a fork)" onClick={() => onEdit(item)}><Pencil/></Action>}
         {onRestore && <Action label="Restore files to before this" onClick={() => onRestore(item)}><History/></Action>}
@@ -95,7 +95,7 @@ function Item({ item, cwd, onFile, relFor, markdown, onEdit, onRestore, onStopTa
     </MessageContent></Message>;
   }
   if (item.kind === 'note') return <Marker className="msg-note text-xs"><MarkerContent className="whitespace-pre-wrap">{item.text}</MarkerContent></Marker>;
-  if (item.kind === 'assistant') return <Message className="msg-agent group/msg"><MessageContent className="gap-1"><Bubble variant="ghost" className="w-full"><BubbleContent className="w-full"><Markdown text={item.text} cwd={cwd} components={markdown}/></BubbleContent></Bubble><div className="flex"><Action label="Copy reply" onClick={() => copy(item.text)}><Copy/></Action></div></MessageContent></Message>;
+  if (item.kind === 'assistant') return <Message className="msg-agent group/msg"><MessageContent className="gap-1"><Bubble variant="ghost" className="w-full"><BubbleContent className="w-full"><Markdown text={item.text} cwd={cwd} components={markdown}/></BubbleContent></Bubble><div className="msg-actions flex"><Action label="Copy reply" onClick={() => copy(item.text)}><Copy/></Action></div></MessageContent></Message>;
   if (item.kind === 'thinking') return <Thinking item={item}/>;
   if (item.kind === 'task') return <Trace className={`msg-task ${item.status}`}>
     <TraceLine status={TRACE[item.status]} className="text-xs"><TraceIcon className="text-claude"><ListTodo/></TraceIcon><TraceTitle><b className="font-semibold">Task</b> {item.text}{item.output && <span className="text-muted-foreground">: {item.output}</span>}</TraceTitle></TraceLine>
@@ -313,8 +313,8 @@ export default function ChatPane({ session, chatId, past, hostRoot, home, onBack
       {nav}
       <Button variant="ghost" size="icon-sm" className={nav ? 'max-md:hidden' : ''} onClick={onBack} aria-label="Back to files"><ChevronLeft/></Button>
       <AgentIcon className={`size-4 shrink-0 ${agentTone}`} aria-label={PROVIDERS[provider]}/>
-      <div className="flex min-w-24 flex-1 items-baseline gap-2.5">
-        <h1 className="truncate text-base font-bold">{session?.name || past?.title || 'Past chat'}</h1>
+      <div className="flex min-w-24 flex-1 items-baseline gap-2.5 @lg:min-w-48">
+        <h1 className="max-w-full shrink-0 truncate text-base font-bold">{session?.name || past?.title || 'Past chat'}</h1>
         <span className="min-w-0 truncate font-mono text-xs text-muted-foreground @max-xl:hidden" title={cwd}>{shortened(cwd, '')}</span>
       </div>
       {provider && <UsageBar provider={provider} turn={view?.state === 'idle'}/>}
@@ -330,14 +330,15 @@ export default function ChatPane({ session, chatId, past, hostRoot, home, onBack
       <Follow when={sent}/>
       <MessageScroller className="min-h-0 flex-1">
         <MessageScrollerViewport>
-          <MessageScrollerContent className="mx-auto w-full max-w-[calc(50%+24rem)] p-4">
+          <MessageScrollerContent className="mx-auto w-full max-w-[calc(50%+24rem)] gap-0 p-4 *:mb-6 *:last:mb-0">
             {id && !view && !sending && <div className="flex flex-col gap-3"><Skeleton className="h-10 w-2/3"/><Skeleton className="h-24 w-full"/></div>}
             {!id && !sending && <Empty className="chat-empty">
               <EmptyHeader><EmptyMedia variant="icon"><AgentIcon className={agentTone}/></EmptyMedia><EmptyTitle className="wrap-anywhere">{PROVIDERS[provider]} is ready in <span className="font-mono text-link">{libraryPath(hostRoot, cwd) || cwd}</span></EmptyTitle></EmptyHeader>
               {session && !side && <EmptyContent className="gap-1.5">{STARTERS.map((text) => <Button key={text} variant="outline" size="sm" className="starter h-auto w-full justify-start py-2 text-left whitespace-normal" onClick={() => setRestore({ messages: [text] })}>{text}</Button>)}</EmptyContent>}
             </Empty>}
             {view?.older && <Older key={view.older} onLoad={loadOlder}/>}
-            {rows.map((row, at) => <MessageScrollerItem key={row.id} messageId={row.id}>
+            {/* with a mouse a message's hidden buttons are themselves the gap to the next one */}
+            {rows.map((row, at) => <MessageScrollerItem key={row.id} messageId={row.id} className={['user', 'assistant'].includes(row.item?.kind) ? 'pointer-fine:mb-0!' : undefined}>
               <Row deps={[...shownBy(row.steps || [row.item]), working && at === rows.length - 1, !!editable, id, cwd]}
                 render={() => row.steps ? <Steps items={row.steps} live={working && at === rows.length - 1} summary={stepSummary(row.steps)} onFile={openFile} relFor={relFor}>{row.steps.map((item) => <div key={item.id}>{draw(item)}</div>)}</Steps> : draw(row.item)}/>
             </MessageScrollerItem>)}

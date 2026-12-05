@@ -2,7 +2,7 @@
 
 // The Chats and History lists, and the dialogs for sessions and projects (a project is a folder you browse and start sessions in).
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowUp, Asterisk, ChevronRight, Code2, Folder, FolderPlus, MoreHorizontal, Plus, SquareTerminal } from 'lucide-react';
+import { ArrowUp, Asterisk, Bell, ChevronRight, Code2, Folder, FolderPlus, MoreHorizontal, Plus, SquareTerminal } from 'lucide-react';
 import { cn } from 'cn';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
@@ -174,12 +174,12 @@ export function ChatList({ workspace, terminals, notify, activeChat, activeTerm,
   return <>
     {error && <Alert variant="destructive" className="mx-2.5 w-auto"><AlertDescription>{error}</AlertDescription></Alert>}
     {terminals.error && <Alert role="status" className="mx-2.5 w-auto"><AlertDescription>{terminals.error}</AlertDescription></Alert>}
-    {notify.canAllow && <Button variant="secondary" size="sm" className="mx-2.5" onClick={notify.allow}>Also notify me outside this tab</Button>}
     {!loaded && !error && <SidebarMenu><SidebarMenuSkeleton/><SidebarMenuSkeleton/></SidebarMenu>}
     {waiting.chats.length + waiting.shells.length > 0 && <Group label="Waiting for you" className="gap-2">
       {waiting.chats.map((s) => <Waiting key={s.id} session={s} onOpen={onOpenChat} onEdit={onEditChat} onAnswer={onAnswer}/>)}
       {shells(waiting.shells)}
     </Group>}
+    {notify.canAllow && <Button variant="ghost" size="xs" className="mx-2.5 w-fit text-muted-foreground" onClick={notify.allow}><Bell data-icon="inline-start"/>Also notify me outside this tab</Button>}
     <Group label="Projects" className="gap-1">
       {projects.map(group)}
       {group({ id: 'none', label: 'No project', cwd: '' })}
@@ -212,6 +212,7 @@ export function PastChats({ openChats, active, onOpen }) {
         </SidebarMenuButton>
       </SidebarMenuItem>; })}
     </SidebarMenu>
+    {chats && !error && !list.length && <p className="px-3.5 text-sm text-muted-foreground">{want ? 'No past chat matches' : 'No past chats'}</p>}
     {list.length > 40 && <p className="px-3.5 text-xs text-muted-foreground">{list.length - 40} more. Type to narrow them down.</p>}
   </SidebarGroup>;
 }

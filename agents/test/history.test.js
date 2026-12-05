@@ -96,3 +96,12 @@ test('a chat whose file was deleted stays in history, read-only', async () => {
   await assert.rejects(hub.send(KEY, 'more'), /deleted/);
   hub.close();
 });
+
+test('the line under a chat in the list is plain text, not markdown', async () => {
+  const text = '## Done\n\nI **edited** [the note](note.md). ![tracker](https://example.invalid/p.png) Run `npm test` > now';
+  const provider = { list: async () => [], open: async ({ emit }) => ({ send() { emit({ type: 'item', item: { id: 'a', kind: 'assistant', text } }); }, close() {} }) };
+  const hub = createHub({ claude: { ...provider, open: async (o) => { o.emit({ type: 'id', id: 'x' }); return provider.open(o); } } });
+  const key = await hub.create({ provider: 'claude', cwd: '/tmp', text: 'go' });
+  assert.equal(hub.state(key).line, 'Done I edited the note. tracker Run npm test now');
+  hub.close();
+});
