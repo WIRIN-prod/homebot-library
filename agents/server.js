@@ -15,6 +15,7 @@ import { createStore } from './store.js';
 import { readHistory } from './history-worker.js';
 import { fail, isFolder, MODES } from './check.js';
 import { changes, findFiles, saveUpload, uploaded } from './folder.js';
+import { pullRequest, repo, switchBranch } from './git.js';
 
 const digest = (s) => crypto.createHash('sha256').update(s).digest();
 
@@ -75,6 +76,17 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
     if (url.pathname === '/api/usage' && get) return send(res, 200, { windows: await hub.usage(url.searchParams.get('provider')) });
     if (url.pathname === '/api/files' && get) return send(res, 200, { files: await findFiles(folder(url.searchParams.get('cwd')), (url.searchParams.get('q') || '').slice(0, 200)) });
     if (url.pathname === '/api/changes' && get) return send(res, 200, await changes(folder(url.searchParams.get('cwd'))));
+    if (url.pathname === '/api/git' && get) return send(res, 200, await repo(folder(url.searchParams.get('cwd'))));
+    if (url.pathname === '/api/git/pr' && get) return send(res, 200, { pr: await pullRequest(folder(url.searchParams.get('cwd'))) });
+    if (url.pathname === '/api/git/switch' && post) {
+      const b = await body(req);
+      const found = await repo(folder(b.cwd));
+      const inside = (cwd) => cwd === found.root || cwd?.startsWith(`${found.root}/`);
+      // an agent in the middle of editing must not have the files changed under it
+      if (found.repo && workspace.view().sessions.some((s) => (s.state === 'working' || s.state === 'needs') && inside(s.cwd))) throw fail(409, 'A chat is working in this folder. Switch when it has finished.');
+      await switchBranch(b.cwd, String(b.branch || ''));
+      return send(res, 200, await repo(b.cwd));
+    }
     if (url.pathname === '/api/projects' && post) { workspace.saveProjects((await body(req)).projects); return send(res, 200, {}); }
     if (url.pathname === '/api/sessions' && post) {
       const b = await body(req);

@@ -1,0 +1,107 @@
+'use client';
+
+// Above the message box: the branch you are on, what is not committed, the last commits and the pull request.
+import { useCallback, useEffect, useState } from 'react';
+import { ChevronDown, ExternalLink, GitBranch, GitPullRequest } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { ChangesSheet } from './chat-controls';
+import { Problem } from './forms';
+import { agentApi, ago } from '../../lib/chat';
+
+// info: undefined while reading, null when an older agent service cannot say
+export function useGit(cwd, round) {
+  const [got, setGot] = useState(null);
+  const load = useCallback(() => agentApi(`git?cwd=${encodeURIComponent(cwd)}`).then(
+    (info) => setGot({ cwd, info }),
+    (e) => setGot({ cwd, info: null, error: e.message === 'Not found.' ? '' : e.message })), [cwd]);
+  useEffect(() => {
+    if (!cwd) return;
+    load();
+    const seen = () => { if (!document.hidden) load(); };
+    document.addEventListener('visibilitychange', seen);
+    return () => document.removeEventListener('visibilitychange', seen);
+  }, [load, cwd, round]);
+  const mine = got?.cwd === cwd ? got : null;
+  return { info: mine?.info, error: mine?.error || '', setInfo: (info) => setGot({ cwd, info }), reload: load };
+}
+
+// asking GitHub takes a moment, so it is asked apart from the rest; undefined until it answers
+export function usePr(cwd, info, round) {
+  const [got, setGot] = useState(null);
+  const key = info?.web ? `${cwd}\n${info.branch}` : '';
+  useEffect(() => {
+    if (!key) return;
+    let stale = false;
+    agentApi(`git/pr?cwd=${encodeURIComponent(cwd)}`).then((d) => { if (!stale) setGot({ key, pr: d.pr }); }, () => { if (!stale) setGot({ key, pr: null }); });
+    return () => { stale = true; };
+  }, [key, round]);
+  return got?.key === key ? got.pr : undefined;
+}
+
+export function PrLink({ info, pr }) {
+  const link = (href, Icon, text, title) => <Button variant="ghost" size="xs" className="git-pr" nativeButton={false} title={title} render={<a href={href} target="_blank" rel="noopener noreferrer"/>}>
+    <Icon data-icon="inline-start"/>{text}<ExternalLink data-icon="inline-end"/></Button>;
+  if (pr) return link(pr.url, GitPullRequest, `PR #${pr.number}${pr.state === 'OPEN' ? '' : ` ${pr.state.toLowerCase()}`}`, pr.title);
+  if (pr === undefined || !info.web || info.detached || info.branch === info.main) return null;
+  if (!info.upstream) return <span className="git-pr px-2">Push the branch to open a PR</span>;
+  return link(`${info.web}/compare/${encodeURIComponent(info.branch)}?expand=1`, GitPullRequest, 'Create PR', 'Opens GitHub, where you write and submit it');
+}
+
+export default function GitBar({ cwd, round }) {
+  const { info, error, setInfo, reload } = useGit(cwd, round);
+  const pr = usePr(cwd, info, round);
+  const [refused, setRefused] = useState('');
+  const [changes, setChanges] = useState(false);
+  useEffect(() => { setRefused(''); }, [cwd]);
+
+  async function change(branch) {
+    if (branch === info.branch) return;
+    setRefused('');
+    try { setInfo(await agentApi('git/switch', { cwd, branch })); }
+    catch (e) { setRefused(e.message); reload(); }
+  }
+
+  if (error) return <p className="git-bar px-2 text-xs text-muted-foreground">Git details: {error}</p>;
+  if (!info?.repo) return null;
+  const [last] = info.commits;
+  return <div className="git-bar flex flex-col gap-1" role="group" aria-label="Git">
+    <div className="flex min-w-0 flex-wrap items-center gap-x-1 text-xs text-muted-foreground">
+      <DropdownMenu onOpenChange={(open) => open && reload()}>
+        <DropdownMenuTrigger render={<Button variant="ghost" size="xs" className="git-branch max-w-56 text-foreground"/>} aria-label={`Branch ${info.branch}. Change branch`}>
+          <GitBranch data-icon="inline-start"/><span className="truncate font-mono">{info.detached ? `at ${info.branch}` : info.branch}</span><ChevronDown data-icon="inline-end"/>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent className="max-h-80 w-64" align="start">
+          <DropdownMenuGroup>
+            <DropdownMenuLabel>Switch branch</DropdownMenuLabel>
+            <DropdownMenuRadioGroup value={info.detached ? '' : info.branch} onValueChange={change}>
+              {info.branches.map((b) => <DropdownMenuRadioItem key={b} value={b} closeOnClick><span className="truncate font-mono">{b}</span></DropdownMenuRadioItem>)}
+            </DropdownMenuRadioGroup>
+          </DropdownMenuGroup>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      {info.ahead > 0 && <span className="px-1">{info.ahead} ahead</span>}
+      {info.behind > 0 && <span className="px-1">{info.behind} behind</span>}
+      {info.dirty > 0
+        ? <Button variant="ghost" size="xs" className="git-changes text-warning" onClick={() => setChanges(true)}>{info.dirty} uncommitted</Button>
+        : <span className="git-changes px-1">Nothing uncommitted</span>}
+      {last && <DropdownMenu>
+        <DropdownMenuTrigger render={<Button variant="ghost" size="xs" className="git-commits min-w-0 max-w-72 shrink"/>} aria-label="Recent commits" title={last.subject}>
+          <span className="truncate">Last: {last.subject}</span><ChevronDown data-icon="inline-end"/>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent className="max-h-80 w-96 max-w-[calc(100vw-2rem)]" align="start">
+          <DropdownMenuGroup>
+            <DropdownMenuLabel>Recent commits</DropdownMenuLabel>
+            {info.commits.map((c) => <DropdownMenuItem key={c.hash} className="git-commit flex-col items-stretch gap-0" closeOnClick={false} title={`${c.hash} by ${c.author}`}>
+              <span className="truncate">{c.subject}</span>
+              <span className="flex gap-3 text-xs text-muted-foreground"><span className="font-mono">{c.hash}</span><span className="min-w-0 flex-1 truncate">{c.author}</span><span>{ago(c.at, Date.now())}</span></span>
+            </DropdownMenuItem>)}
+          </DropdownMenuGroup>
+        </DropdownMenuContent>
+      </DropdownMenu>}
+      <span className="ml-auto flex items-center"><PrLink info={info} pr={pr}/></span>
+    </div>
+    <Problem>{refused}</Problem>
+    <ChangesSheet cwd={cwd} open={changes} onClose={() => { setChanges(false); reload(); }}/>
+  </div>;
+}

@@ -50,7 +50,7 @@ function wants(ask, who) {
   return tool ? `${who} wants to use ${tool}` : `${who} asks: ${ask.title}`;
 }
 
-function Waiting({ session: s, onOpen, onEdit, onAnswer }) {
+export function Waiting({ session: s, onOpen, onEdit, onAnswer }) {
   const [sent, setSent] = useState('');
   const { ask } = s;
   const answerable = ask?.kind === 'permission' && !ask.long;
@@ -70,7 +70,7 @@ function Waiting({ session: s, onOpen, onEdit, onAnswer }) {
   </WaitingRow>;
 }
 
-function ChatRows({ sessions, active, now, onOpen, onEdit }) {
+export function ChatRows({ sessions, active, now, onOpen, onEdit }) {
   return sessions.map((s) => <SessionRow key={s.id} className="chat-row" name={s.name} title={s.cwd} active={active === s.id} icon={AGENT_ICON[s.provider]} tone={TONES[s.provider]}
     state={s.state === 'working' ? 'running' : s.state === 'done' ? 'finished' : ''} says={`${PROVIDERS[s.provider]} ${s.state === 'working' ? 'working' : s.state === 'done' ? 'done' : 'idle'}:`} time={ago(s.updated, now)}
     onOpen={() => onOpen(s.id)} onRename={() => onEdit({ type: 'edit', session: s })} onClose={() => onEdit({ type: 'close', session: s })}>

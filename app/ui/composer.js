@@ -45,6 +45,16 @@ function ModelMenu({ catalog, model, effort, onChange }) {
   </DropdownMenu>;
 }
 
+// Homebot does these itself, so it offers them itself
+const HOMEBOT = [
+  { insert: '/plugin ', name: '/plugin', description: 'Plugins: open the list, or install, enable, remove', only: 'claude' },
+  { insert: '/mcp ', name: '/mcp', description: 'MCP servers: open the list, or add and remove' },
+];
+const withOurs = (commands, provider) => {
+  const ours = HOMEBOT.filter((c) => !c.only || c.only === provider);
+  return [...ours, ...commands.filter((c) => !ours.some((o) => o.name === c.name))];
+};
+
 // the / command or @ file being typed at the cursor
 function typing(text, caret, provider) {
   const before = text.slice(0, caret);
@@ -87,7 +97,7 @@ export default function Composer({ session, provider, cwd, catalog, busy, canSto
   }, [tokenKey, cwd]);
   const suggestions = !token || dismissed === tokenKey ? []
     : token.kind === 'file' ? found.map((f) => ({ insert: `@${f} `, name: f }))
-    : (catalog?.commands || []).filter((c) => c.name.slice(1).toLowerCase().includes(token.query.slice(1).toLowerCase()))
+    : withOurs(catalog?.commands || [], provider).filter((c) => c.name.slice(1).toLowerCase().includes(token.query.slice(1).toLowerCase()))
       .sort((a, b) => Number(!a.name.slice(1).startsWith(token.query.slice(1))) - Number(!b.name.slice(1).startsWith(token.query.slice(1)))).slice(0, 8);
 
   function accept(suggestion) {
