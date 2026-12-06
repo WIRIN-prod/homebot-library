@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { createWorkspace } from '../workspace.js';
@@ -131,4 +132,19 @@ test('a chat’s last answer, without opening it', async (t) => {
   assert.equal(r.status, 200);
   assert.equal(r.body.text, 'You said: hello');
   assert.equal((await s.call('/api/chats/claude:nothing/last')).status, 404);
+});
+
+test('push and pull are refused with nowhere to go, and pull while a chat works in the folder', async (t) => {
+  const s = await start();
+  t.after(s.close);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'repo-'));
+  execFileSync('git', ['init', '-q', '-b', 'main', dir]);
+  assert.equal((await s.call('/api/git/push', { cwd: dir })).status, 400);
+  assert.equal((await s.call('/api/git/pull', { cwd: dir })).status, 400);
+  const { session } = (await s.call('/api/sessions', { provider: 'claude', cwd: dir })).body;
+  const sent = (await s.call(`/api/sessions/${session.id}/send`, { text: 'please run the tests' })).body;
+  await s.watch(sent.chat, (v) => v.asks.length); // now it waits for an answer
+  const busy = await s.call('/api/git/pull', { cwd: dir });
+  assert.equal(busy.status, 409);
+  assert.match(busy.body.error, /working in this folder/);
 });

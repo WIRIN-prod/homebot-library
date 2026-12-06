@@ -28,3 +28,24 @@ test('a database that is not there fails quickly', async () => {
   await assert.rejects(store.load('claude:x'));
   await store.close();
 });
+
+test('search finds what was said, not tool output, and cannot be steered by wildcards', { skip: !url }, async () => {
+  const store = createStore(url);
+  const key = `claude:find-${Date.now()}`;
+  const items = [
+    { id: 'u', kind: 'user', text: 'Why is the Docker pull stuck at 99%?' },
+    { id: 'a', kind: 'assistant', text: 'A stale layer. Retry with --disable-content-trust.' },
+    { id: 't', kind: 'tool', text: 'docker pull output docker pull' },
+    { id: 'n', kind: 'user', text: 'nul \u0000 inside docker too' },
+  ];
+  await store.save(key, { provider: 'claude', cwd: '/home/x', title: 'Stuck pull', created: 7 }, 'v1', items);
+  const hits = (await store.search('DOCKER pull')).filter((h) => h.key === key);
+  assert.equal(hits.length, 1);
+  assert.deepEqual([hits[0].title, hits[0].cwd], ['Stuck pull', '/home/x']);
+  assert.match(hits[0].snippet, /Docker pull stuck/);
+  assert.equal((await store.search('docker too')).filter((h) => h.key === key).length, 1, 'text with a NUL is still found');
+  assert.equal((await store.search('%')).filter((h) => h.key === key).length, 0, 'a % is a percent sign, not a wildcard');
+  assert.equal((await store.search('99%')).filter((h) => h.key === key).length, 1);
+  assert.deepEqual(await store.search('x'), [], 'one letter is too little to search for');
+  await store.close();
+});

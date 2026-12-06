@@ -17,7 +17,7 @@ const stored = (key) => { try { return localStorage.getItem(key) || ''; } catch 
 const keep = (key, value) => { try { localStorage.setItem(key, value); } catch {} };
 
 // where: a project's id, 'files' for the library itself, or '1' when nothing has been chosen
-export default function NewChat({ where, projects, loaded, hostRoot, nav, onWhere, onCreated, onCustomize }) {
+export default function NewChat({ shared, where, projects, loaded, hostRoot, nav, onWhere, onCreated, onCustomize }) {
   const [provider, setProvider] = useState('claude');
   const [settings, setSettings] = useState({ mode: 'ask', model: '', effort: '' });
   const [catalog, setCatalog] = useState(null);
@@ -82,7 +82,7 @@ export default function NewChat({ where, projects, loaded, hostRoot, nav, onWher
         <Problem>{error || commands.error}</Problem>
         {cwd && <GitBar cwd={cwd}/>}
         {cwd && <Composer session={{ id: 'new', ...settings, mode: modesFor(provider).some(([m]) => m === settings.mode) ? settings.mode : 'ask' }} provider={provider} cwd={cwd} catalog={catalog}
-          busy={false} onSend={(message) => commands.run(message.text, message.files) || start(message)} onChange={(fields) => setSettings((old) => ({ ...old, ...fields }))}/>}
+          busy={false} restore={shared} onSend={(message) => commands.run(message.text, message.files) || start(message)} onChange={(fields) => setSettings((old) => ({ ...old, ...fields }))}/>}
       </div>
     </div>
   </section>;

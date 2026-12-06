@@ -26,7 +26,7 @@ import HomeScreen from './home';
 import NewChat from './new-chat';
 import { native } from '../../lib/app';
 import { ChatDialog, ChatList, PastChats, ProjectDialog, useWorkspace } from './projects';
-import { agentApi, projectFor, relOf } from '../../lib/chat';
+import { agentApi, projectFor, relOf, uploadFile } from '../../lib/chat';
 
 // fetched when first opened: most visits need neither the terminal nor Customize
 const TerminalPane = dynamic(() => import('./terminal-pane'), { ssr: false, loading: () => <div className="p-4"><Skeleton className="h-24"/></div> });
@@ -81,6 +81,7 @@ export default function Shell({ hostRoot, home }) {
   const workspace = useWorkspace();
   const [projectDialog, setProjectDialog] = useState(null);
   const [chatDialog, setChatDialog] = useState(null);
+  const [shared, setShared] = useState(null); // text and pictures sent here from another app, for the new chat's box
   const [customizing, setCustomizing] = useState(''); // which tab is open
 
   // changes keeps what it does not name, so an open terminal stays while you move around the library, and the reverse
@@ -142,6 +143,23 @@ export default function Shell({ hostRoot, home }) {
   const sessionHits = useMemo(()=>sessions.filter(s=>s.name.toLowerCase().includes(search.trim().toLowerCase())).slice(0,5),[sessions,search]);
 
   const showToast = useCallback((message) => { sonner(message); }, []);
+  // the Android app puts what was shared to Homebot in window.__share, as { text, files: [{ name, type, data (base64) }] }
+  const takeShare = useCallback(async () => {
+    for (const item of window.__share?.splice(0) || []) {
+      try {
+        const paths = [];
+        for (const f of item.files || []) paths.push(await uploadFile(new globalThis.File([Uint8Array.from(atob(f.data), (c) => c.charCodeAt(0))], f.name, { type: f.type })));
+        const text = (item.text || '').trim();
+        setShared({ messages: [paths.length ? `${text}\n\nAttached files:\n${paths.join('\n')}` : text] });
+        newChat();
+      } catch (e) { showToast(e.message); }
+    }
+  }, [newChat, showToast]);
+  useEffect(() => {
+    takeShare();
+    window.addEventListener('homebot-share', takeShare);
+    return () => window.removeEventListener('homebot-share', takeShare);
+  }, [takeShare]);
   async function logout() { await fetch('/api/auth/logout',{method:'POST'}); router.refresh(); }
   function choose(result) { setSearchOpen(false);setSearch('');setResults([]);navigate(result.kind==='folder'?{path:result.path}:{file:result.path}); }
   function opened(filePath) {
@@ -279,7 +297,7 @@ export default function Shell({ hostRoot, home }) {
       history={<PastChats openChats={new Set(workspace.sessions.map((s) => s.chat))} projects={projects} active={past} onOpen={openPast}/>}/>
 
     <SidebarInset className="min-h-0 min-w-0 overflow-hidden">
-      {atHome ? <HomeScreen workspace={workspace} terminals={{ sessions, error }} nav={<NavButton waiting={agentList.waiting} top/>}
+      {atHome ? <HomeScreen hostRoot={hostRoot} workspace={workspace} terminals={{ sessions, error }} nav={<NavButton waiting={agentList.waiting} top/>}
         onNewChat={newChat} onSay={say} onFiles={browse} onOpenChat={openChat} onReopen={(id, readOnly) => (readOnly ? openPast(id) : reopen(id))} onEditChat={setChatDialog} onOpenTerm={openSession} onGo={openAgent} onEditTerm={setDialog} onAnswer={answer}/>
       : <ResizablePanelGroup orientation="horizontal" className="min-h-0"
         defaultLayout={{ files: readSplit(), side: 100 - readSplit() }}
@@ -293,7 +311,7 @@ export default function Shell({ hostRoot, home }) {
           {sid&&!chatSession&&(workspace.loaded
             ? <Empty className="chat-pane h-full"><EmptyHeader><EmptyTitle>That session is closed.</EmptyTitle></EmptyHeader><EmptyContent><Button variant="outline" onClick={()=>navigate({s:'',path:''},{replace:true})}>Back to files</Button></EmptyContent></Empty>
             : <div className="flex flex-col gap-3 p-4"><Skeleton className="h-10 w-2/3"/><Skeleton className="h-24"/></div>)}
-          {fresh&&<NewChat where={fresh} projects={projects} loaded={workspace.loaded} hostRoot={hostRoot} nav={filesShown ? null : navFor} onCustomize={customize}
+          {fresh&&<NewChat shared={shared} where={fresh} projects={projects} loaded={workspace.loaded} hostRoot={hostRoot} nav={filesShown ? null : navFor} onCustomize={customize}
             onWhere={(where)=>navigate({new:where},{replace:true})}
             onCreated={async(id)=>{await workspace.refresh();navigate({s:id,new:''},{replace:true});}}/>}
           {(chatSession||past)&&<ChatPane key={sid||past} session={chatSession||null} chatId={past} onCustomize={customize} hostRoot={hostRoot} home={home} refresh={workspace.refresh} onReopen={()=>reopen(past)}

@@ -2,7 +2,7 @@
 
 // The first screen: what needs you or is running, where each project stands, recent chats and what is left of your plans.
 import { useEffect, useState } from 'react';
-import { Folder, Plus } from 'lucide-react';
+import { Download, ExternalLink, Folder, Plus, X } from 'lucide-react';
 import { cn } from 'cn';
 import { Button } from '@/components/ui/button';
 import { Progress, ProgressLabel } from '@/components/ui/progress';
@@ -11,8 +11,9 @@ import { PrLink, useGit, usePr } from './git-bar';
 import { AGENT_ICON, ChatRows, useChats, Waiting } from './projects';
 import { Problem } from './forms';
 import { SessionList, terminalState } from './sessions';
+import ScheduleDialog from './schedule-dialog';
 import { useUsage, windowsOf } from './usage';
-import { agentApi, ago, isClutter, latestByProject, projectFor, PROVIDERS, resetsIn } from '../../lib/chat';
+import { agentApi, ago, isClutter, latestByProject, projectFor, PROVIDERS, relOf, resetsIn } from '../../lib/chat';
 
 const Section = ({ title, className, empty, children }) => <section className={cn('flex flex-col gap-1', className)} aria-label={title}>
   <h2 className="px-3.5 text-sm font-semibold text-muted-foreground">{title}</h2>
@@ -31,7 +32,23 @@ function useLastSaid(chat) {
   return got && got.id === chat?.id ? got.text : '';
 }
 
-function Project({ project, latest, now, onStart, onFiles, onOpen, onSay }) {
+const size = (bytes) => (bytes < 1e6 ? `${Math.max(1, Math.round(bytes / 1e3))} kB` : `${(bytes / 1e6).toFixed(bytes < 1e7 ? 1 : 0)} MB`);
+
+// the newest file where the project says its builds land, shared through the file viewer's own download
+function useBuild(project) {
+  const [got, setGot] = useState(null);
+  useEffect(() => {
+    if (!project.build) return;
+    let stale = false;
+    agentApi(`build?project=${encodeURIComponent(project.id)}`).then((d) => { if (!stale) setGot({ id: project.id, build: d.build }); }, () => {});
+    return () => { stale = true; };
+  }, [project.id, project.build, project.cwd]);
+  return got?.id === project.id ? got.build : null;
+}
+
+function Project({ project, latest, now, hostRoot, onStart, onFiles, onOpen, onSay, onLater }) {
+  const build = useBuild(project);
+  const buildPath = build && relOf(hostRoot, build.file);
   const { info, error } = useGit(project.cwd);
   const pr = usePr(project.cwd, info);
   const said = useLastSaid(latest);
@@ -58,7 +75,11 @@ function Project({ project, latest, now, onStart, onFiles, onOpen, onSay }) {
         <Button variant="outline" size="sm" disabled={sending} onClick={() => say('status')} aria-label={`Ask ${project.label} for its status`}>Status</Button>
         <Button variant="outline" size="sm" disabled={sending} onClick={() => say('continue')} aria-label={`Continue ${project.label}`}>Continue</Button>
       </>}
+      <Button variant="ghost" size="sm" onClick={() => onLater({ project: project.id })} aria-label={`Run something later in ${project.label}`}>Run later</Button>
       <Button variant="ghost" size="sm" onClick={() => onFiles(project.cwd)} aria-label={`Files in ${project.label}`}>Files</Button>
+      {project.app && <Button variant="ghost" size="sm" className="open-app" nativeButton={false} render={<a href={project.app} target="_blank" rel="noopener noreferrer"/>}>Open app<ExternalLink data-icon="inline-end"/></Button>}
+      {buildPath !== null && buildPath !== undefined && <Button variant="ghost" size="sm" className="latest-build" nativeButton={false} title={`${build.file.split('/').pop()}, ${size(build.size)}, ${ago(build.at, now)} ago`}
+        render={<a href={`/api/raw?path=${encodeURIComponent(buildPath)}&download=1`} download/>}><Download data-icon="inline-start"/>{build.file.split('/').pop()}</Button>}
       {info?.repo && <span className="ml-auto text-xs text-muted-foreground"><PrLink info={info} pr={pr}/></span>}
     </div>
   </SidebarMenuItem>;
@@ -79,8 +100,9 @@ function Usage({ provider }) {
   </div>;
 }
 
-export default function Home({ workspace, terminals, nav, onSay, onNewChat, onFiles, onOpenChat, onReopen, onEditChat, onOpenTerm, onGo, onEditTerm, onAnswer }) {
-  const { projects, loaded } = workspace;
+export default function Home({ workspace, terminals, nav, hostRoot, onSay, onNewChat, onFiles, onOpenChat, onReopen, onEditChat, onOpenTerm, onGo, onEditTerm, onAnswer }) {
+  const { projects, loaded, schedules = [] } = workspace;
+  const [later, setLater] = useState(null);
   const sessions = workspace.sessions.filter((s) => !s.side);
   const { chats, error: failed } = useChats(workspace.sessions.map((s) => s.chat).filter(Boolean));
   const [now, setNow] = useState(Date.now);
@@ -124,8 +146,23 @@ export default function Home({ workspace, terminals, nav, onSay, onNewChat, onFi
           <Section className="home-projects" title="Projects" empty={loaded && !folders.length && 'No projects yet. Open a folder under Files and choose Add project.'}>
             <SidebarMenu className="gap-2">
               {!loaded && <SidebarMenuSkeleton/>}
-              {folders.map((p) => <Project key={p.id} project={p} latest={latest.get(p.id)} now={now} onStart={onNewChat} onFiles={onFiles} onOpen={openChatFor} onSay={onSay}/>)}
+              {folders.map((p) => <Project key={p.id} project={p} latest={latest.get(p.id)} now={now} hostRoot={hostRoot} onLater={setLater} onStart={onNewChat} onFiles={onFiles} onOpen={openChatFor} onSay={onSay}/>)}
             </SidebarMenu>
+          </Section>
+          <Section className="home-scheduled" title="Scheduled" empty={loaded && !schedules.length && 'Nothing is scheduled. Use Run later on a project.'}>
+            <ul className="flex flex-col">
+              {[...schedules].sort((a, b) => a.at - b.at).map((sc) => <li key={sc.id} className="scheduled flex items-start gap-3 px-3.5 py-1.5">
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm font-semibold">{sc.chat ? `Continue ${sc.title}` : `New ${PROVIDERS[sc.provider]} chat in ${sc.title}`}</span>
+                  <span className="block truncate text-xs text-muted-foreground" title={sc.text}>{sc.text}</span>
+                  <span className={cn('block text-xs', sc.failed ? 'text-destructive' : 'text-muted-foreground')}>
+                    {sc.failed ? `Gave up: ${sc.error}` : `${new Date(sc.at).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}${sc.repeat === 'daily' ? ', every day' : ''}${sc.error ? `. Last try failed: ${sc.error}` : ''}`}
+                  </span>
+                </span>
+                <Button variant="ghost" size="icon-xs" aria-label={`Cancel: ${sc.text.slice(0, 40)}`} title="Cancel" onClick={() => agentApi('schedules', { remove: sc.id }).then(workspace.refresh, workspace.refresh)}><X/></Button>
+              </li>)}
+            </ul>
+            <div className="px-3.5"><Button variant="outline" size="sm" onClick={() => setLater({})}>Run later</Button></div>
           </Section>
           <Section className="home-recent" title="Recent chats" empty={loaded && chats && !quiet.length && !closed.length && 'No chats yet.'}>
             <SidebarMenu>
@@ -146,5 +183,6 @@ export default function Home({ workspace, terminals, nav, onSay, onNewChat, onFi
         </Section>
       </div>
     </div>
+    <ScheduleDialog dialog={later} projects={projects} latest={latest} onDone={(made) => { setLater(null); if (made) workspace.refresh(); }}/>
   </section>;
 }

@@ -282,6 +282,11 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       const said = items.findLast((i) => i.kind === 'assistant' && i.text && !i.parent);
       return plain(said?.text || '').slice(0, 240);
     },
+    async search(text) {
+      const found = await db('search', text);
+      if (found === null) throw fail(503, 'Searching conversations needs the chat database, which is not answering.');
+      return found.map(({ key, ...rest }) => ({ id: key, ...rest }));
+    },
     release(key) {
       const chat = live.get(key);
       if (!chat) return;

@@ -139,3 +139,14 @@ test('a request too long to show in the list cannot be allowed from it', async (
   assert.equal(ask.detail, undefined);
   assert.equal(ask.long, true);
 });
+
+test('a project can carry where its app runs and where its builds land', (t) => {
+  const { ws } = setup(t);
+  ws.saveProjects([{ id: 'a', label: 'A', cwd: os.tmpdir(), app: 'https://example.invalid:8443/x', build: 'dist' }]);
+  assert.deepEqual(ws.view().projects[0], { id: 'a', label: 'A', cwd: os.tmpdir(), app: 'https://example.invalid:8443/x', build: 'dist' });
+  ws.saveProjects([{ id: 'a', label: 'A', cwd: os.tmpdir() }]);
+  assert.deepEqual(ws.view().projects[0], { id: 'a', label: 'A', cwd: os.tmpdir() }, 'cleared when left out');
+  for (const app of ['javascript:alert(1)', 'ftp://x', 'not a url', `https://x/${'a'.repeat(400)}`]) {
+    assert.throws(() => ws.saveProjects([{ id: 'a', label: 'A', cwd: os.tmpdir(), app }]), (e) => e.status === 400, app);
+  }
+});

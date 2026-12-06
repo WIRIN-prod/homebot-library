@@ -209,9 +209,18 @@ export function PastChats({ openChats, projects, active, onOpen }) {
   const want = filter.trim().toLowerCase();
   const closed = (chats || []).filter((c) => !openChats.has(c.id));
   const hidden = closed.filter((c) => isClutter(c, projects)).length;
+  const [found, setFound] = useState(null); // what was said, matching the box: null while asking
+  const words = filter.trim();
+  useEffect(() => {
+    setFound(null);
+    if (words.length < 3) return;
+    let stale = false;
+    const timer = setTimeout(() => agentApi(`chats/search?q=${encodeURIComponent(words)}`).then((d) => { if (!stale) setFound({ words, chats: d.chats }); }, (e) => { if (!stale) setFound({ words, error: e.message }); }), 300);
+    return () => { stale = true; clearTimeout(timer); };
+  }, [words]);
   const list = closed.filter((c) => (everything || !isClutter(c, projects)) && (!want || `${c.title} ${c.cwd} ${PROVIDERS[c.provider]}`.toLowerCase().includes(want)));
   return <SidebarGroup className="gap-1 px-0">
-    <div className="px-2.5"><Input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Find a past chat…" aria-label="Find a past chat"/></div>
+    <div className="px-2.5"><Input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Find a past chat or what was said…" aria-label="Find a past chat"/></div>
     {hidden > 0 && <label className="show-clutter flex items-center gap-2 px-3.5 py-1 text-xs text-muted-foreground"><Switch size="sm" checked={everything} onCheckedChange={setEverything}/>Show {hidden} test and cron chats</label>}
     {error && <Alert variant="destructive" className="mx-2.5 w-auto"><AlertDescription>{error}</AlertDescription></Alert>}
     <SidebarMenu>
@@ -223,6 +232,20 @@ export function PastChats({ openChats, projects, active, onOpen }) {
         </SidebarMenuButton>
       </SidebarMenuItem>; })}
     </SidebarMenu>
+    {words.length >= 3 && <SidebarGroup className="in-chats gap-1 px-0 pt-2">
+      <p className="px-3.5 text-xs font-semibold text-muted-foreground">In conversations</p>
+      {found?.words !== words && <SidebarMenuSkeleton/>}
+      {found?.words === words && found.error && <p className="px-3.5 text-xs text-muted-foreground">{found.error}</p>}
+      {found?.words === words && found.chats?.length === 0 && <p className="px-3.5 text-sm text-muted-foreground">Nothing said matches.</p>}
+      <SidebarMenu>
+        {found?.words === words && found.chats?.map((c) => { const Icon = AGENT_ICON[c.provider]; return <SidebarMenuItem key={c.id}>
+          <SidebarMenuButton className="found-row h-auto items-start gap-3 rounded-none px-3.5 py-2" isActive={active === c.id} onClick={() => onOpen(c.id)} title={c.cwd}>
+            <Icon className={cn('mt-0.5', TONES[c.provider])} aria-label={PROVIDERS[c.provider]}/>
+            <div className="min-w-0"><div className="truncate font-semibold">{c.title}</div><div className="line-clamp-2 text-xs text-muted-foreground wrap-anywhere">{c.snippet}</div></div>
+          </SidebarMenuButton>
+        </SidebarMenuItem>; })}
+      </SidebarMenu>
+    </SidebarGroup>}
     {chats && !error && !list.length && <p className="px-3.5 text-sm text-muted-foreground">{want ? 'No past chat matches' : 'No past chats'}</p>}
     {list.length > 40 && <p className="px-3.5 text-xs text-muted-foreground">{list.length - 40} more. Type to narrow them down.</p>}
   </SidebarGroup>;
@@ -296,6 +319,8 @@ export function ProjectDialog({ dialog, projects, hostRoot, onDone }) {
   const [name, setName] = useState('');
   const [cwd, setCwd] = useState('');
   const [typed, setTyped] = useState(false);
+  const [app, setApp] = useState('');
+  const [build, setBuild] = useState('');
   const [sure, setSure] = useState(false);
   const [error, setError] = useState('');
   const shown = useLast(dialog);
@@ -303,7 +328,7 @@ export function ProjectDialog({ dialog, projects, hostRoot, onDone }) {
   useEffect(() => {
     if (!dialog) return;
     const start = dialog.project?.cwd ?? dialog.cwd ?? hostRoot;
-    setName(dialog.project?.label || ''); setCwd(start || hostRoot); setTyped(!!dialog.project); setSure(false); setError('');
+    setApp(dialog.project?.app || ''); setBuild(dialog.project?.build || ''); setName(dialog.project?.label || ''); setCwd(start || hostRoot); setTyped(!!dialog.project); setSure(false); setError('');
   }, [dialog, hostRoot]);
   const label = typed ? name : folderName(cwd);
   async function save(list, result) {
@@ -312,8 +337,8 @@ export function ProjectDialog({ dialog, projects, hostRoot, onDone }) {
   function submit(e) {
     e.preventDefault();
     const folder = cwd.trim().replace(/(.)\/+$/, '$1');
-    if (editing) return save(projects.map((p) => (p.id === editing.id ? { ...p, label, cwd: folder } : p)), {});
-    const made = newProject(projects, label, folder);
+    if (editing) return save(projects.map((p) => (p.id === editing.id ? { ...p, label, cwd: folder, app: app.trim(), build: build.trim() } : p)), {});
+    const made = { ...newProject(projects, label, folder), app: app.trim(), build: build.trim() };
     return save([...projects, made], { made });
   }
   const at = editing ? projects.findIndex((p) => p.id === editing.id) : -1;
@@ -329,6 +354,8 @@ export function ProjectDialog({ dialog, projects, hostRoot, onDone }) {
             {dialog && <FolderBrowser hostRoot={hostRoot} folder={cwd} onPick={setCwd}/>}
           </Field>
           <Field><FieldLabel htmlFor="project-name">Name</FieldLabel><Input id="project-name" value={label} onChange={(e) => { setName(e.target.value); setTyped(true); }} maxLength={40} required/></Field>
+          <Field><FieldLabel htmlFor="project-app">Where the app runs</FieldLabel><Input id="project-app" type="url" value={app} onChange={(e) => setApp(e.target.value)} placeholder="https://" spellCheck={false}/></Field>
+          <Field><FieldLabel htmlFor="project-build">Where builds are saved</FieldLabel><Input id="project-build" value={build} onChange={(e) => setBuild(e.target.value)} placeholder="dist, or the file itself" spellCheck={false}/></Field>
           <Problem>{error}</Problem>
           {editing && <div className="flex flex-wrap gap-2">
             <Button type="button" variant="outline" size="sm" onClick={() => move(-1)} disabled={at <= 0}>Move up</Button>

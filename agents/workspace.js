@@ -8,11 +8,14 @@ import { EFFORT_RE, fail, isFolder, modeFits, MODEL_RE } from './check.js';
 const ID_RE = /^[\w.-]{1,64}$/;
 const LABELS = { claude: 'Claude', codex: 'Codex' };
 const title = (s) => s.replace(/\s+/g, ' ').trim().slice(0, 60);
-const project = (p) => ({ id: p.id, label: p.label.trim(), cwd: p.cwd || '' });
+const project = (p) => ({ id: p.id, label: p.label.trim(), cwd: p.cwd || '', ...(p.app ? { app: p.app } : {}), ...(p.build ? { build: String(p.build).trim() } : {}) });
+// where the app runs is a link you will be sent to, so only a web address
+const webAddress = (s) => { try { return ['http:', 'https:'].includes(new URL(s).protocol) && s.length <= 300; } catch { return false; } };
 // sent when the limit has reset: the conversation is still there, so it carries on rather than starting over
 export const CONTINUE = 'The usage limit has reset. Continue where you left off. Check what is already done before repeating any step.';
 const TRIES = 10;
-const wellFormed = (p) => p && ID_RE.test(p.id || '') && typeof p.label === 'string' && p.label.trim() && p.label.trim().length <= 40;
+const wellFormed = (p) => p && ID_RE.test(p.id || '') && typeof p.label === 'string' && p.label.trim() && p.label.trim().length <= 40
+  && (!p.app || webAddress(p.app)) && (!p.build || (typeof p.build === 'string' && p.build.length <= 300));
 
 function read(file, seed) {
   let text;
@@ -20,11 +23,11 @@ function read(file, seed) {
     if (e.code !== 'ENOENT') throw e;
     let projects = [];
     try { projects = JSON.parse(fs.readFileSync(seed, 'utf8')).filter(wellFormed).map(project); } catch {} // tmuxlab's, once
-    return { projects, sessions: [] };
+    return { projects, sessions: [], schedules: [] };
   }
   try {
     const data = JSON.parse(text);
-    if (Array.isArray(data.projects) && Array.isArray(data.sessions)) return data;
+    if (Array.isArray(data.projects) && Array.isArray(data.sessions)) return { schedules: [], ...data };
   } catch {}
   throw new Error(`${file} is damaged. Fix or move it; it will not be overwritten.`);
 }
@@ -91,14 +94,36 @@ export function createWorkspace({ hub, file, seed = '', now = Date.now, every = 
       schedule(s, backoff(s.tries || 0));
     } finally { busy.delete(s.id); }
   }
-  const tick = () => Promise.all(state.sessions.filter((s) => s.resume && s.resume.at <= now() && !busy.has(s.id)).map((s) => carryOn(s, false)));
+  // ---- messages set for later ----
+  const DAY = 86_400_000;
+  const running = new Set();
+  async function runSchedule(sc) {
+    running.add(sc.id);
+    try {
+      let s = sc.chat && state.sessions.find((x) => x.chat === sc.chat);
+      if (sc.chat) s ||= await api.reopen(sc.chat);
+      else s = api.createSession({ provider: sc.provider, cwd: sc.cwd, project: sc.project, mode: sc.mode, name: sc.text });
+      if (hub.state(s.chat).state !== 'idle' && hub.state(s.chat).state !== 'done' && s.chat) { sc.at = now() + 600_000; save(); return; } // it is in the middle of something
+      await api.send(s.id, { text: sc.text });
+      sc.last = now(); sc.tries = 0; delete sc.error;
+      if (sc.repeat === 'daily') sc.at += DAY * Math.ceil((now() - sc.at + 1) / DAY); // the next one, not every day that was missed
+      else state.schedules = state.schedules.filter((x) => x !== sc);
+    } catch (e) {
+      sc.error = e.message; sc.tries = (sc.tries || 0) + 1;
+      if (sc.tries >= 3) { sc.failed = true; } else sc.at = now() + HOUR;
+    } finally { running.delete(sc.id); save(); }
+  }
+  const tick = () => Promise.all([
+    ...state.sessions.filter((s) => s.resume && s.resume.at <= now() && !busy.has(s.id)).map((s) => carryOn(s, false)),
+    ...state.schedules.filter((sc) => sc.at <= now() && !sc.failed && !running.has(sc.id)).map(runSchedule),
+  ]);
   if (every) setInterval(tick, every).unref();
 
   const checkMode = (provider, mode) => { if (!modeFits(provider, mode)) throw fail(400, 'Unknown permission setting.'); };
   const checkModel = (model) => { if (model && !MODEL_RE.test(model)) throw fail(400, 'Model names use letters, digits, dots, dashes and colons.'); };
   const checkEffort = (effort) => { if (!EFFORT_RE.test(effort)) throw fail(400, 'Unknown effort level.'); };
 
-  return {
+  const api = {
     tick,
     async resume(id, action) {
       const s = get(id);
@@ -108,11 +133,36 @@ export function createWorkspace({ hub, file, seed = '', now = Date.now, every = 
       s.tries = 0;
       save();
     },
+    // `chat` carries on that conversation; without it a new one starts in the project
+    async addSchedule({ project: id, provider, chat = '', text, at, repeat, mode = 'ask' }) {
+      if (state.schedules.length >= 50) throw fail(400, 'That is a lot of scheduled messages. Cancel some first.');
+      if (typeof text !== 'string' || !text.trim() || text.length > 4000) throw fail(400, 'Write the message to send, up to 4000 characters.');
+      if (!['once', 'daily'].includes(repeat)) throw fail(400, 'Choose once or daily.');
+      if (!Number.isFinite(at) || at < now() - 60_000 || at > now() + 366 * DAY) throw fail(400, 'Choose a time within the next year.');
+      const sc = { id: `r_${crypto.randomBytes(5).toString('hex')}`, text: text.trim(), at: Math.round(at), repeat, created: now() };
+      if (chat) {
+        if (!/^(claude|codex):[\w-]{1,100}$/.test(chat)) throw fail(400, 'Bad request.');
+        const found = await hub.info(chat);
+        Object.assign(sc, { chat, provider: found.provider, cwd: found.cwd, project: holding(found.cwd), title: title(found.title || '') });
+      } else {
+        const p = state.projects.find((x) => x.id === id && x.cwd);
+        if (!p) throw fail(400, 'Choose a project that has a folder.');
+        if (!hub.providers.includes(provider)) throw fail(400, 'Unknown agent.');
+        checkMode(provider, mode);
+        Object.assign(sc, { provider, cwd: p.cwd, project: p.id, mode, title: p.label });
+      }
+      state.schedules.push(sc); save();
+      return sc;
+    },
+    removeSchedule(id) {
+      if (!state.schedules.some((x) => x.id === id)) throw fail(404, 'That is not scheduled any more.');
+      state.schedules = state.schedules.filter((x) => x.id !== id); save();
+    },
     view() {
-      return { projects: state.projects, sessions: state.sessions.map((s) => ({ ...s, ...(busy.has(s.id) ? { state: 'working', line: '' } : hub.state(s.chat)), ...(s.resume ? { line: 'Waiting for the usage limit to reset' } : {}) })) };
+      return { schedules: state.schedules, projects: state.projects, sessions: state.sessions.map((s) => ({ ...s, ...(busy.has(s.id) ? { state: 'working', line: '' } : hub.state(s.chat)), ...(s.resume ? { line: 'Waiting for the usage limit to reset' } : {}) })) };
     },
     saveProjects(list) {
-      if (!Array.isArray(list) || list.length > 200 || !list.every(wellFormed)) throw fail(400, 'Give each project a name of up to 40 characters.');
+      if (!Array.isArray(list) || list.length > 200 || !list.every(wellFormed)) throw fail(400, 'Give each project a name of up to 40 characters, and a web address for its app.');
       if (new Set(list.map((p) => p.id)).size !== list.length) throw fail(400, 'Two projects share an id.');
       const next = list.map(project);
       // an unchanged folder may have vanished since; only new or changed ones must exist
@@ -180,4 +230,5 @@ export function createWorkspace({ hub, file, seed = '', now = Date.now, every = 
       for (const s of gone) if (s.chat) hub.release(s.chat);
     },
   };
+  return api;
 }
