@@ -16,6 +16,10 @@ fs.mkdirSync(REPO, { recursive: true });
 git('init', '-q', '-b', 'main');
 fs.writeFileSync(`${REPO}/a.txt`, 'one\n'); git('add', '.'); git('commit', '-qm', 'First commit');
 git('branch', 'other');
+const BARE = `${STAGE}/remote.git`;
+fs.rmSync(BARE, { recursive: true, force: true });
+execFileSync('git', ['init', '-q', '--bare', '-b', 'main', BARE]);
+git('remote', 'add', 'origin', BARE);
 fs.writeFileSync(`${REPO}/a.txt`, 'two\n');
 
 const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH });
@@ -44,7 +48,7 @@ try {
     await page.goto(BASE);
     const home = page.locator('.home');
     await home.locator('.home-project', { hasText: 'Repo' }).getByText('1 uncommitted').waitFor();
-    for (const name of ['Waiting for you', 'Running now', 'Projects', 'Recent chats', 'Usage left']) await home.getByRole('region', { name }).waitFor();
+    for (const name of ['Now', 'Projects', 'Recent chats', 'Usage left']) await home.getByRole('region', { name }).waitFor();
     await page.screenshot({ path: `${SHOTS}/home.png` });
   });
   await check('a project on Home starts a new chat there, with its git details', async () => {
@@ -70,6 +74,25 @@ try {
     await page.getByRole('button', { name: /Branch other/ }).waitFor();
     assert.equal(git('branch', '--show-current'), 'other');
     assert.equal(fs.readFileSync(`${REPO}/a.txt`, 'utf8'), 'two\n', 'uncommitted work is kept');
+  });
+  await check('a branch can be pushed after asking, and the remote catching up can be pulled', async () => {
+    git('commit', '-q', '--allow-empty', '-m', 'Local work');
+    await page.reload();
+    await page.getByRole('button', { name: 'Push' }).click();
+    await page.getByRole('alertdialog').getByText('Push other to origin?').waitFor();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Push' }).click();
+    await page.getByRole('button', { name: 'Push' }).waitFor({ state: 'detached' });
+    assert.match(execFileSync('git', ['--git-dir', BARE, 'branch'], { stdio: 'pipe' }).toString(), /other/);
+    const clone = `${STAGE}/clone`;
+    fs.rmSync(clone, { recursive: true, force: true });
+    execFileSync('git', ['clone', '-q', '-b', 'other', BARE, clone]);
+    fs.writeFileSync(`${clone}/remote.txt`, 'x');
+    for (const args of [['add', '.'], ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-qm', 'From elsewhere'], ['push', '-q']]) execFileSync('git', ['-C', clone, ...args], { stdio: 'pipe' });
+    git('fetch', '-q');
+    await page.reload();
+    await page.getByRole('button', { name: 'Pull' }).click();
+    await page.getByText('1 behind').waitFor({ state: 'detached' });
+    assert.equal(fs.existsSync(`${REPO}/remote.txt`), true);
   });
   await check('/plugin and /mcp alone open their screens', async () => {
     await send(page, '/plugin');
@@ -115,6 +138,48 @@ try {
     await page.goBack();
     await page.locator('.home').waitFor();
   });
+  await check('Home shows where a project stands, and Status asks for it', async () => {
+    await page.goto(BASE);
+    const row = page.locator('.home-project', { hasText: 'Repo' });
+    await row.locator('.last-said', { hasText: 'You said: hello from home' }).waitFor();
+    await page.screenshot({ path: `${SHOTS}/home.png` });
+    await row.getByRole('button', { name: 'Ask Repo for its status' }).click();
+    await page.locator('.chat-pane .msg-user', { hasText: 'status' }).waitFor();
+    await page.locator('.chat-pane .msg-agent', { hasText: 'You said: status' }).waitFor();
+  });
+  await check('quick replies send in one tap, and can be changed', async () => {
+    const replies = page.getByRole('group', { name: 'Quick replies' });
+    await replies.getByRole('button', { name: 'continue' }).click();
+    await page.locator('.chat-pane .msg-agent', { hasText: 'You said: continue' }).waitFor();
+    await replies.getByRole('button', { name: 'Edit quick replies' }).click();
+    await page.getByRole('textbox', { name: 'Quick replies, one to a line' }).fill('ship it');
+    await page.getByRole('button', { name: 'Save' }).click();
+    await page.reload();
+    await replies.getByRole('button', { name: 'ship it' }).waitFor();
+    await page.locator('.chat-pane .git-bar').waitFor();
+    assert.equal(await replies.getByRole('button', { name: 'retry' }).count(), 0);
+    await page.screenshot({ path: `${SHOTS}/chat-git.png` });
+  });
+  await check('test runs and cron chats are kept out of History until asked for', async () => {
+    for (const text of ['[cron:1 nightly] review', 'throwaway test']) {
+      const id = await page.evaluate(async (text) => {
+        const call = (path, body) => fetch(`/agents/api/${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json());
+        const { session } = await call('sessions', { provider: 'claude', cwd: '/tmp' });
+        await call(`sessions/${session.id}/send`, { text });
+        await new Promise((r) => setTimeout(r, 800));
+        return session.id;
+      }, text);
+      assert.equal(await post(page, `/agents/api/sessions/${id}/close`, {}), 200);
+    }
+    await page.goto(BASE);
+    const side = page.locator('[data-sidebar="sidebar"]');
+    await side.getByRole('button', { name: 'History', exact: true }).click();
+    await side.getByText('Show 2 test and cron chats').waitFor();
+    assert.equal(await side.locator('.past-row', { hasText: 'throwaway test' }).count(), 0);
+    assert.equal(await page.locator('.home-recent', { hasText: 'throwaway test' }).count(), 0);
+    await side.getByRole('switch').click();
+    await side.locator('.past-row', { hasText: 'throwaway test' }).waitFor();
+  });
   await check('a closed chat can be read from History with its title', async () => {
     assert.equal(await post(page, `/agents/api/sessions/${made}/close`, {}), 200);
     await page.reload();
@@ -126,6 +191,63 @@ try {
     await page.locator('.chat-pane h1', { hasText: title }).waitFor();
   });
 
+  await check('what was said in a chat can be searched for in History', async () => {
+    const side = page.locator('[data-sidebar="sidebar"]');
+    await side.getByRole('button', { name: 'History', exact: true }).click();
+    const box = side.getByRole('textbox', { name: 'Find a past chat' });
+    // a chat is copied to the database the first time it is read once closed
+    for (let tries = 0; ; tries++) {
+      await box.fill(''); await box.fill('said: hello');
+      try { await side.locator('.found-row').first().waitFor({ timeout: 3000 }); break; } catch (e) { if (tries > 4) throw e; await page.waitForTimeout(1500); }
+    }
+    await side.locator('.found-row', { hasText: 'You said: hello' }).first().click();
+    await page.locator('.chat-pane').waitFor();
+  });
+  await check('a project can say where its app runs and where its builds land, and Home links both', async () => {
+    fs.mkdirSync(`${REPO}/dist`, { recursive: true });
+    fs.writeFileSync(`${REPO}/dist/old.apk`, 'old'); fs.utimesSync(`${REPO}/dist/old.apk`, 1, 1);
+    fs.writeFileSync(`${REPO}/dist/app.apk`, 'the build');
+    await page.goto(BASE);
+    const side = page.locator('[data-sidebar="sidebar"]');
+    await side.getByRole('button', { name: 'Edit Repo' }).click();
+    await page.getByLabel('Where the app runs').fill('https://example.invalid:8443/app');
+    await page.getByLabel('Where builds are saved').fill('dist');
+    await page.getByRole('button', { name: 'Save' }).click();
+    const row = page.locator('.home-project', { hasText: 'Repo' });
+    assert.equal(await row.locator('a.open-app').getAttribute('href'), 'https://example.invalid:8443/app');
+    const link = row.locator('a.latest-build', { hasText: 'app.apk' });
+    await link.waitFor();
+    const response = await page.request.get(new URL(await link.getAttribute('href'), BASE).href);
+    assert.equal(response.status(), 200);
+    assert.equal(await response.text(), 'the build');
+    await page.screenshot({ path: `${SHOTS}/home-links.png` });
+  });
+  await check('a message can be scheduled from Home, and cancelled', async () => {
+    await page.locator('.home-scheduled').getByText('Nothing is scheduled').waitFor();
+    await page.locator('.home-project', { hasText: 'Repo' }).getByRole('button', { name: /Run something later/ }).click();
+    const dialog = page.getByRole('dialog', { name: 'Run later' });
+    await dialog.getByRole('button', { name: 'A new chat' }).click();
+    await dialog.getByLabel('Message').fill('run the nightly checks');
+    await dialog.getByRole('combobox', { name: 'Repeat' }).click();
+    await page.getByRole('option', { name: 'Every day' }).click();
+    await dialog.getByRole('button', { name: 'Schedule' }).click();
+    const item = page.locator('.home-scheduled .scheduled', { hasText: 'run the nightly checks' });
+    await item.getByText('every day').waitFor();
+    await item.getByText('New Claude chat in Repo').waitFor();
+    await page.screenshot({ path: `${SHOTS}/home-scheduled.png` });
+    await item.getByRole('button', { name: /^Cancel/ }).click();
+    await item.waitFor({ state: 'detached' });
+  });
+  await check('text and a picture shared from the phone open a new chat with them in the box', async () => {
+    const dot = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+    await page.goto(BASE);
+    await page.locator('.home').waitFor();
+    await page.evaluate((data) => { window.__share = [{ text: 'look at this', files: [{ name: 'dot.png', type: 'image/png', data }] }]; window.dispatchEvent(new Event('homebot-share')); }, dot);
+    await page.locator('.new-chat').waitFor();
+    assert.equal(await box(page).inputValue(), 'look at this');
+    await page.locator('.new-chat').getByText('dot.png').waitFor();
+    assert.equal(await page.evaluate(() => window.__share.length), 0, 'taken once');
+  });
   await check('phone: Home first, the menu opens the lists, nothing spills sideways', async () => {
     const phone = await open({ width: 390, height: 780 }, { hasTouch: true, isMobile: true });
     await phone.locator('.home .home-project').first().waitFor();

@@ -18,6 +18,10 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.MediaStore;
+import android.provider.OpenableColumns;
+import android.database.Cursor;
+import android.util.Base64;
+import android.graphics.Bitmap;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
@@ -37,6 +41,9 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 import java.io.BufferedReader;
 import java.io.IOException;
@@ -65,6 +72,9 @@ public class MainActivity extends Activity {
     private ValueCallback<Uri[]> picked;           // the page waiting for chosen files
     private String site = "";          // the address on screen
     private boolean connecting;
+    private final List<String> shares = new ArrayList<>(); // what was shared to Homebot, until a Homebot page is there to take it
+    private boolean pageReady;
+    private static final int MOST_SHARED = 15 * 1024 * 1024; // per file
     private WebView web;
     private LinearLayout offline;
     private TextView status;
@@ -116,7 +126,82 @@ public class MainActivity extends Activity {
             });
         }
         setContentView(root);
+        take(getIntent());
         connect();
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        take(intent);
+    }
+
+    /** Text and pictures shared from another app: opens a new chat with them, once a Homebot page is showing. */
+    @SuppressWarnings("deprecation")
+    private void take(Intent intent) {
+        String action = intent == null ? null : intent.getAction();
+        if (!Intent.ACTION_SEND.equals(action) && !Intent.ACTION_SEND_MULTIPLE.equals(action)) return;
+        CharSequence text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
+        List<Uri> streams = new ArrayList<>();
+        if (Intent.ACTION_SEND.equals(action)) {
+            Uri one = Build.VERSION.SDK_INT >= 33 ? intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri.class) : (Uri) intent.getParcelableExtra(Intent.EXTRA_STREAM);
+            if (one != null) streams.add(one);
+        } else {
+            ArrayList<Uri> many = Build.VERSION.SDK_INT >= 33 ? intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri.class) : intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM);
+            if (many != null) streams.addAll(many);
+        }
+        background.execute(() -> {
+            try {
+                JSONObject out = new JSONObject();
+                if (text != null) out.put("text", text.toString());
+                JSONArray files = new JSONArray();
+                for (Uri uri : streams) {
+                    byte[] bytes = bytesOf(uri);
+                    if (bytes == null) { runOnUiThread(() -> toast("A shared file was too large or could not be read.")); continue; }
+                    JSONObject file = new JSONObject();
+                    file.put("name", nameOf(uri));
+                    String type = getContentResolver().getType(uri);
+                    file.put("type", type == null ? "application/octet-stream" : type);
+                    file.put("data", Base64.encodeToString(bytes, Base64.NO_WRAP));
+                    files.put(file);
+                }
+                out.put("files", files);
+                runOnUiThread(() -> { shares.add(out.toString()); deliver(); });
+            } catch (Exception e) {
+                runOnUiThread(() -> toast("Could not share that to Homebot: " + e.getMessage()));
+            }
+        });
+    }
+
+    private byte[] bytesOf(Uri uri) {
+        try (InputStream in = getContentResolver().openInputStream(uri)) {
+            if (in == null) return null;
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            byte[] block = new byte[65536];
+            for (int n = in.read(block); n >= 0; n = in.read(block)) {
+                out.write(block, 0, n);
+                if (out.size() > MOST_SHARED) return null;
+            }
+            return out.toByteArray();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private String nameOf(Uri uri) {
+        try (Cursor c = getContentResolver().query(uri, new String[] { OpenableColumns.DISPLAY_NAME }, null, null, null)) {
+            if (c != null && c.moveToFirst() && c.getString(0) != null) return c.getString(0);
+        } catch (Exception ignored) { /* the last part of the address will do */ }
+        String last = uri.getLastPathSegment();
+        return last == null ? "shared" : last;
+    }
+
+    // the page takes these from window.__share when it starts, or at once when it is already there
+    private void deliver() {
+        if (!pageReady || web == null) return;
+        for (String each : shares) web.evaluateJavascript("(window.__share=window.__share||[]).push(" + each + ");window.dispatchEvent(new Event('homebot-share'))", null);
+        shares.clear();
     }
 
     private List<String> lines(String asset) {
@@ -325,6 +410,15 @@ public class MainActivity extends Activity {
     }
 
     private class Client extends WebViewClient {
+        @Override
+        public void onPageStarted(WebView view, String url, Bitmap icon) { pageReady = false; }
+
+        @Override
+        public void onPageFinished(WebView view, String url) {
+            pageReady = url != null && ours(Uri.parse(url));
+            deliver();
+        }
+
         // only your server's pages stay in the app; other links open in the browser
         @Override
         public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {

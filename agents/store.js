@@ -51,6 +51,27 @@ export function createStore(url) {
     async kept() { return (await query('select key from chats where not gone')).map((r) => r.key); },
     async gone(key) { await query('update chats set gone = true where key = $1', [key]); },
     async archived() { return (await query('select * from chats where gone')).map((r) => ({ ...meta(r), key: r.key })); },
+    // chats where you or the agent said this, newest chat first, one line from each
+    async search(text) {
+      const q = String(text).trim().slice(0, 100);
+      if (q.length < 2) return [];
+      const like = `%${q.replace(/[\\%_]/g, '\\$&')}%`;
+      // the copy is plain text to Postgres here, so a NUL in a message cannot stop the search
+      const rows = await query(`select i.chat, i.body::text as body, c.title, c.cwd, c.provider, c.created from items i join chats c on c.key = i.chat
+        where i.body::text ilike $1 order by c.created desc, i.seq limit 600`, [like]);
+      const seen = new Map();
+      for (const r of rows) {
+        if (seen.has(r.chat)) continue;
+        let item;
+        try { item = JSON.parse(r.body); } catch { continue; }
+        const at = typeof item.text === 'string' && ['user', 'assistant'].includes(item.kind) ? item.text.toLowerCase().indexOf(q.toLowerCase()) : -1;
+        if (at < 0) continue;
+        const flat = (s) => s.replace(/\s+/g, ' ');
+        seen.set(r.chat, { key: r.chat, provider: r.provider, cwd: r.cwd, title: r.title, created: Number(r.created),
+          snippet: `${at > 60 ? '…' : ''}${flat(item.text.slice(Math.max(0, at - 60), at + q.length + 100))}` });
+      }
+      return [...seen.values()].slice(0, 30);
+    },
     close: () => pool.end(),
   };
 }

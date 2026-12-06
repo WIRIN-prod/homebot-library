@@ -2,7 +2,9 @@
 
 // Above the message box: the branch you are on, what is not committed, the last commits and the pull request.
 import { useCallback, useEffect, useState } from 'react';
-import { ChevronDown, ExternalLink, GitBranch, GitPullRequest } from 'lucide-react';
+import { ArrowDownToLine, ArrowUpFromLine, ChevronDown, ExternalLink, GitBranch, GitPullRequest } from 'lucide-react';
+import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
+import { Spinner } from '@/components/ui/spinner';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { ChangesSheet } from './chat-controls';
@@ -55,6 +57,14 @@ export default function GitBar({ cwd, round }) {
   const [changes, setChanges] = useState(false);
   useEffect(() => { setRefused(''); }, [cwd]);
 
+  const [pushing, setPushing] = useState(false); // asking first
+  const [busy, setBusy] = useState('');
+  async function sync(what) {
+    setRefused(''); setBusy(what);
+    try { setInfo(await agentApi(`git/${what}`, { cwd })); }
+    catch (e) { setRefused(e.message); reload(); }
+    setBusy(''); setPushing(false);
+  }
   async function change(branch) {
     if (branch === info.branch) return;
     setRefused('');
@@ -82,6 +92,8 @@ export default function GitBar({ cwd, round }) {
       </DropdownMenu>
       {info.ahead > 0 && <span className="px-1">{info.ahead} ahead</span>}
       {info.behind > 0 && <span className="px-1">{info.behind} behind</span>}
+      {!info.detached && info.origin && (info.ahead > 0 || !info.upstream) && <Button variant="ghost" size="xs" className="git-push" disabled={!!busy} onClick={() => setPushing(true)}>{busy === 'push' ? <Spinner data-icon="inline-start"/> : <ArrowUpFromLine data-icon="inline-start"/>}Push</Button>}
+      {info.behind > 0 && <Button variant="ghost" size="xs" className="git-pull" disabled={!!busy} onClick={() => sync('pull')}>{busy === 'pull' ? <Spinner data-icon="inline-start"/> : <ArrowDownToLine data-icon="inline-start"/>}Pull</Button>}
       {info.dirty > 0
         ? <Button variant="ghost" size="xs" className="git-changes text-warning" onClick={() => setChanges(true)}>{info.dirty} uncommitted</Button>
         : <span className="git-changes px-1">Nothing uncommitted</span>}
@@ -102,6 +114,15 @@ export default function GitBar({ cwd, round }) {
       <span className="ml-auto flex items-center"><PrLink info={info} pr={pr}/></span>
     </div>
     <Problem>{refused}</Problem>
+    <AlertDialog open={pushing} onOpenChange={setPushing}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle className="wrap-anywhere">Push {info.branch} to origin?</AlertDialogTitle>
+          <AlertDialogDescription>{info.upstream ? `${info.ahead} ${info.ahead === 1 ? 'commit goes' : 'commits go'} to GitHub.` : 'This sends the branch to GitHub for the first time.'} It is never forced: if origin has newer work, it is refused.</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter><AlertDialogCancel>Cancel</AlertDialogCancel><Button onClick={() => sync('push')} disabled={!!busy}>Push</Button></AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
     <ChangesSheet cwd={cwd} open={changes} onClose={() => { setChanges(false); reload(); }}/>
   </div>;
 }

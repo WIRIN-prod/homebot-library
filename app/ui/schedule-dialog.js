@@ -1,0 +1,98 @@
+'use client';
+
+// Run later: a message sent at a time you choose, once or every day, to a new chat or the project's latest one.
+import { useEffect, useState } from 'react';
+import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Field, FieldGroup, FieldLabel } from '@/components/ui/field';
+import { Input } from '@/components/ui/input';
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Textarea } from '@/components/ui/textarea';
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
+import { Problem, useLast } from './forms';
+import { agentApi, modesFor, PROVIDERS } from '../../lib/chat';
+
+const pad = (n) => String(n).padStart(2, '0');
+// what a datetime-local box holds: the next whole hour, local time
+const nextHour = () => { const d = new Date(Date.now() + 3_600_000); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:00`; };
+const pick = (items) => ({ items, content: <SelectContent><SelectGroup>{items.map((i) => <SelectItem key={i.value} value={i.value}>{i.label}</SelectItem>)}</SelectGroup></SelectContent> });
+
+// dialog: { project } to start from one, or null. latest: each project's newest chat, by project id
+export default function ScheduleDialog({ dialog, projects, latest, onDone }) {
+  const shown = useLast(dialog);
+  const folders = projects.filter((p) => p.cwd);
+  const [project, setProject] = useState('');
+  const [target, setTarget] = useState('new');
+  const [provider, setProvider] = useState('claude');
+  const [mode, setMode] = useState('ask');
+  const [text, setText] = useState('');
+  const [when, setWhen] = useState(nextHour);
+  const [repeat, setRepeat] = useState('once');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (!dialog) return;
+    const first = dialog.project || folders[0]?.id || '';
+    setProject(first); setTarget(latest.get(first) ? 'latest' : 'new'); setText(''); setWhen(nextHour()); setRepeat('once'); setError(''); setBusy(false);
+  }, [dialog]); // eslint-disable-line react-hooks/exhaustive-deps
+  const chat = latest.get(project);
+  const projectItems = pick(folders.map((p) => ({ value: p.id, label: p.label })));
+  const modes = pick(modesFor(provider).map(([value, label]) => ({ value, label })));
+
+  async function submit(e) {
+    e.preventDefault();
+    setBusy(true); setError('');
+    try {
+      await agentApi('schedules', { project, text, at: new Date(when).getTime(), repeat, ...(target === 'latest' && chat ? { chat: chat.id } : { provider, mode }) });
+      onDone(true);
+    } catch (err) { setError(err.message); setBusy(false); }
+  }
+  return <Dialog open={!!dialog} onOpenChange={(open) => !open && onDone(null)}>
+    <DialogContent className="max-h-[90dvh] overflow-auto sm:max-w-md">
+      <DialogHeader><DialogTitle>Run later</DialogTitle><DialogDescription>Sends a message at that time. If the agent needs permission, it waits for you.</DialogDescription></DialogHeader>
+      {shown && <form onSubmit={submit}>
+        <FieldGroup>
+          <Field>
+            <FieldLabel htmlFor="later-project">Project</FieldLabel>
+            <Select value={project} onValueChange={(id) => { setProject(id); if (!latest.get(id)) setTarget('new'); }} items={projectItems.items}>
+              <SelectTrigger id="later-project" className="w-full"><SelectValue/></SelectTrigger>{projectItems.content}
+            </Select>
+          </Field>
+          <Field>
+            <FieldLabel>Send to</FieldLabel>
+            <ToggleGroup variant="outline" size="sm" value={[target]} onValueChange={([next]) => next && setTarget(next)} aria-label="Send to">
+              <ToggleGroupItem value="latest" disabled={!chat} className="aria-pressed:border-sidebar-primary">Its latest chat</ToggleGroupItem>
+              <ToggleGroupItem value="new" className="aria-pressed:border-sidebar-primary">A new chat</ToggleGroupItem>
+            </ToggleGroup>
+          </Field>
+          {target === 'new' && <div className="grid grid-cols-2 gap-3">
+            <Field>
+              <FieldLabel>Agent</FieldLabel>
+              <Select value={provider} onValueChange={(next) => { setProvider(next); setMode('ask'); }} items={Object.entries(PROVIDERS).map(([value, label]) => ({ value, label }))}>
+                <SelectTrigger className="w-full" aria-label="Agent"><SelectValue/></SelectTrigger>
+                <SelectContent><SelectGroup>{Object.entries(PROVIDERS).map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectGroup></SelectContent>
+              </Select>
+            </Field>
+            <Field>
+              <FieldLabel>Permissions</FieldLabel>
+              <Select value={mode} onValueChange={setMode} items={modes.items}><SelectTrigger className="w-full" aria-label="Permissions"><SelectValue/></SelectTrigger>{modes.content}</Select>
+            </Field>
+          </div>}
+          <Field><FieldLabel htmlFor="later-text">Message</FieldLabel><Textarea id="later-text" value={text} onChange={(e) => setText(e.target.value)} rows={3} maxLength={4000} required autoFocus/></Field>
+          <div className="grid grid-cols-2 gap-3">
+            <Field><FieldLabel htmlFor="later-when">When</FieldLabel><Input id="later-when" type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)} required/></Field>
+            <Field>
+              <FieldLabel>Repeat</FieldLabel>
+              <Select value={repeat} onValueChange={setRepeat} items={[{ value: 'once', label: 'Once' }, { value: 'daily', label: 'Every day' }]}>
+                <SelectTrigger className="w-full" aria-label="Repeat"><SelectValue/></SelectTrigger>
+                <SelectContent><SelectGroup><SelectItem value="once">Once</SelectItem><SelectItem value="daily">Every day</SelectItem></SelectGroup></SelectContent>
+              </Select>
+            </Field>
+          </div>
+          <Problem>{error}</Problem>
+          <DialogFooter><Button type="button" variant="outline" onClick={() => onDone(null)}>Cancel</Button><Button type="submit" disabled={busy || !project}>Schedule</Button></DialogFooter>
+        </FieldGroup>
+      </form>}
+    </DialogContent>
+  </Dialog>;
+}

@@ -12,11 +12,12 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem,
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { ScrollArea } from '@/components/ui/scroll-area';
+import { Switch } from '@/components/ui/switch';
 import { SidebarGroup, SidebarGroupContent, SidebarGroupLabel, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarMenuSkeleton } from '@/components/ui/sidebar';
 import { same } from '../../lib/same';
 import SessionRow, { WaitingRow } from './session-row';
 import { Problem, ProjectSelect, useLast } from './forms';
-import { agentApi, ago, newProject, projectFor, PROVIDERS, relOf } from '../../lib/chat';
+import { agentApi, ago, isClutter, newProject, projectFor, PROVIDERS, relOf } from '../../lib/chat';
 import { hostPath } from '../../lib/terminal/api';
 import { SessionList, terminalState } from './sessions';
 import { wantsHiddenUpdates } from './agents';
@@ -86,17 +87,23 @@ function Group({ label, children, className }) {
 }
 
 // every conversation there has been, so the closed ones can sit under their project
-function useClosed(openChats) {
-  const [chats, setChats] = useState([]);
+export function useChats(openChats) {
+  const [got, setGot] = useState({ chats: null, error: '' });
   const key = openChats.join(' '); // asked again at once when a session opens or closes
   useEffect(() => {
-    const load = () => agentApi('chats').then((d) => setChats((old) => same(old, d.chats)), () => {}); // History says what went wrong
+    const load = () => agentApi('chats').then((d) => setGot((old) => same(old, { chats: d.chats, error: d.errors.join('. ') })), (e) => setGot((old) => same(old, { ...old, error: e.message })));
     load();
     const timer = setInterval(() => { if (!document.hidden) load(); }, 15000);
     return () => clearInterval(timer);
   }, [key]);
+  return got;
+}
+
+// closed ones worth listing, newest first
+function useClosed(openChats, projects) {
+  const { chats } = useChats(openChats);
   const open = new Set(openChats);
-  return chats.filter((c) => !open.has(c.id)).sort((a, b) => b.updated - a.updated);
+  return (chats || []).filter((c) => !open.has(c.id) && !isClutter(c, projects)).sort((a, b) => b.updated - a.updated);
 }
 
 const FEW = 3; // closed ones shown before "more"
@@ -106,7 +113,7 @@ const stored = (key) => { try { return JSON.parse(localStorage.getItem(key)) || 
 export function ChatList({ workspace, terminals, notify, activeChat, activeTerm, folder, onFolder, onStart, onTerminal, onOpenChat, onReopen, onEditChat, onOpenTerm, onGo, onEditTerm, onEditProject, onAnswer }) {
   const { projects, loaded, error } = workspace;
   const sessions = workspace.sessions.filter((s) => !s.side); // side chats live in their own sheet
-  const closed = useClosed(workspace.sessions.map((s) => s.chat).filter(Boolean));
+  const closed = useClosed(workspace.sessions.map((s) => s.chat).filter(Boolean), projects);
   const [folded, setFolded] = useState({}); // what you chose; otherwise a project with something open is open
   const [all, setAll] = useState({});
   useEffect(() => { setFolded(stored('homebot-projects-open')); }, []);
@@ -188,7 +195,8 @@ export function ChatList({ workspace, terminals, notify, activeChat, activeTerm,
   </>;
 }
 
-export function PastChats({ openChats, active, onOpen }) {
+export function PastChats({ openChats, projects, active, onOpen }) {
+  const [everything, setEverything] = useState(false);
   const [chats, setChats] = useState(null);
   const [filter, setFilter] = useState('');
   const [error, setError] = useState('');
@@ -199,9 +207,21 @@ export function PastChats({ openChats, active, onOpen }) {
     return () => clearInterval(timer);
   }, []);
   const want = filter.trim().toLowerCase();
-  const list = (chats || []).filter((c) => !openChats.has(c.id) && (!want || `${c.title} ${c.cwd} ${PROVIDERS[c.provider]}`.toLowerCase().includes(want)));
+  const closed = (chats || []).filter((c) => !openChats.has(c.id));
+  const hidden = closed.filter((c) => isClutter(c, projects)).length;
+  const [found, setFound] = useState(null); // what was said, matching the box: null while asking
+  const words = filter.trim();
+  useEffect(() => {
+    setFound(null);
+    if (words.length < 3) return;
+    let stale = false;
+    const timer = setTimeout(() => agentApi(`chats/search?q=${encodeURIComponent(words)}`).then((d) => { if (!stale) setFound({ words, chats: d.chats }); }, (e) => { if (!stale) setFound({ words, error: e.message }); }), 300);
+    return () => { stale = true; clearTimeout(timer); };
+  }, [words]);
+  const list = closed.filter((c) => (everything || !isClutter(c, projects)) && (!want || `${c.title} ${c.cwd} ${PROVIDERS[c.provider]}`.toLowerCase().includes(want)));
   return <SidebarGroup className="gap-1 px-0">
-    <div className="px-2.5"><Input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Find a past chat…" aria-label="Find a past chat"/></div>
+    <div className="px-2.5"><Input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Find a past chat or what was said…" aria-label="Find a past chat"/></div>
+    {hidden > 0 && <label className="show-clutter flex items-center gap-2 px-3.5 py-1 text-xs text-muted-foreground"><Switch size="sm" checked={everything} onCheckedChange={setEverything}/>Show {hidden} test and cron chats</label>}
     {error && <Alert variant="destructive" className="mx-2.5 w-auto"><AlertDescription>{error}</AlertDescription></Alert>}
     <SidebarMenu>
       {!chats && !error && <><SidebarMenuSkeleton/><SidebarMenuSkeleton/></>}
@@ -212,6 +232,20 @@ export function PastChats({ openChats, active, onOpen }) {
         </SidebarMenuButton>
       </SidebarMenuItem>; })}
     </SidebarMenu>
+    {words.length >= 3 && <SidebarGroup className="in-chats gap-1 px-0 pt-2">
+      <p className="px-3.5 text-xs font-semibold text-muted-foreground">In conversations</p>
+      {found?.words !== words && <SidebarMenuSkeleton/>}
+      {found?.words === words && found.error && <p className="px-3.5 text-xs text-muted-foreground">{found.error}</p>}
+      {found?.words === words && found.chats?.length === 0 && <p className="px-3.5 text-sm text-muted-foreground">Nothing said matches.</p>}
+      <SidebarMenu>
+        {found?.words === words && found.chats?.map((c) => { const Icon = AGENT_ICON[c.provider]; return <SidebarMenuItem key={c.id}>
+          <SidebarMenuButton className="found-row h-auto items-start gap-3 rounded-none px-3.5 py-2" isActive={active === c.id} onClick={() => onOpen(c.id)} title={c.cwd}>
+            <Icon className={cn('mt-0.5', TONES[c.provider])} aria-label={PROVIDERS[c.provider]}/>
+            <div className="min-w-0"><div className="truncate font-semibold">{c.title}</div><div className="line-clamp-2 text-xs text-muted-foreground wrap-anywhere">{c.snippet}</div></div>
+          </SidebarMenuButton>
+        </SidebarMenuItem>; })}
+      </SidebarMenu>
+    </SidebarGroup>}
     {chats && !error && !list.length && <p className="px-3.5 text-sm text-muted-foreground">{want ? 'No past chat matches' : 'No past chats'}</p>}
     {list.length > 40 && <p className="px-3.5 text-xs text-muted-foreground">{list.length - 40} more. Type to narrow them down.</p>}
   </SidebarGroup>;
@@ -285,6 +319,8 @@ export function ProjectDialog({ dialog, projects, hostRoot, onDone }) {
   const [name, setName] = useState('');
   const [cwd, setCwd] = useState('');
   const [typed, setTyped] = useState(false);
+  const [app, setApp] = useState('');
+  const [build, setBuild] = useState('');
   const [sure, setSure] = useState(false);
   const [error, setError] = useState('');
   const shown = useLast(dialog);
@@ -292,7 +328,7 @@ export function ProjectDialog({ dialog, projects, hostRoot, onDone }) {
   useEffect(() => {
     if (!dialog) return;
     const start = dialog.project?.cwd ?? dialog.cwd ?? hostRoot;
-    setName(dialog.project?.label || ''); setCwd(start || hostRoot); setTyped(!!dialog.project); setSure(false); setError('');
+    setApp(dialog.project?.app || ''); setBuild(dialog.project?.build || ''); setName(dialog.project?.label || ''); setCwd(start || hostRoot); setTyped(!!dialog.project); setSure(false); setError('');
   }, [dialog, hostRoot]);
   const label = typed ? name : folderName(cwd);
   async function save(list, result) {
@@ -301,8 +337,8 @@ export function ProjectDialog({ dialog, projects, hostRoot, onDone }) {
   function submit(e) {
     e.preventDefault();
     const folder = cwd.trim().replace(/(.)\/+$/, '$1');
-    if (editing) return save(projects.map((p) => (p.id === editing.id ? { ...p, label, cwd: folder } : p)), {});
-    const made = newProject(projects, label, folder);
+    if (editing) return save(projects.map((p) => (p.id === editing.id ? { ...p, label, cwd: folder, app: app.trim(), build: build.trim() } : p)), {});
+    const made = { ...newProject(projects, label, folder), app: app.trim(), build: build.trim() };
     return save([...projects, made], { made });
   }
   const at = editing ? projects.findIndex((p) => p.id === editing.id) : -1;
@@ -318,6 +354,8 @@ export function ProjectDialog({ dialog, projects, hostRoot, onDone }) {
             {dialog && <FolderBrowser hostRoot={hostRoot} folder={cwd} onPick={setCwd}/>}
           </Field>
           <Field><FieldLabel htmlFor="project-name">Name</FieldLabel><Input id="project-name" value={label} onChange={(e) => { setName(e.target.value); setTyped(true); }} maxLength={40} required/></Field>
+          <Field><FieldLabel htmlFor="project-app">Where the app runs</FieldLabel><Input id="project-app" type="url" value={app} onChange={(e) => setApp(e.target.value)} placeholder="https://" spellCheck={false}/></Field>
+          <Field><FieldLabel htmlFor="project-build">Where builds are saved</FieldLabel><Input id="project-build" value={build} onChange={(e) => setBuild(e.target.value)} placeholder="dist, or the file itself" spellCheck={false}/></Field>
           <Problem>{error}</Problem>
           {editing && <div className="flex flex-wrap gap-2">
             <Button type="button" variant="outline" size="sm" onClick={() => move(-1)} disabled={at <= 0}>Move up</Button>

@@ -8,6 +8,8 @@ const exec = (command, args, options = {}) => new Promise((resolve, reject) => {
 });
 // a repository's own settings must not make reading it (or switching) run a program
 const git = (cwd, ...args) => exec('git', ['-C', cwd, '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-c', 'core.quotePath=false', ...args]);
+// talking to a remote can take a while, and must fail rather than wait for a password nobody can type
+const remote = (cwd, ...args) => exec('git', ['-C', cwd, '-c', 'core.hooksPath=/dev/null', ...args], { timeout: 60_000, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
 const maybe = (cwd, ...args) => git(cwd, ...args).catch(() => '');
 const lines = (text) => text.split('\n').filter(Boolean);
 
@@ -38,7 +40,7 @@ export async function repo(cwd) {
     branches: lines(branches).slice(0, 200),
     main: main.trim().replace(/^origin\//, '') || 'main',
     commits: lines(log).map((l) => { const [hash, subject, author, at] = l.split('\x1f'); return { hash, subject, author, at: Number(at) * 1000 }; }),
-    web: githubRepo(remote),
+    web: githubRepo(remote), origin: !!remote.trim(),
   };
 }
 
@@ -53,4 +55,22 @@ export async function switchBranch(cwd, branch) {
 const gh = (cwd) => exec('gh', ['pr', 'view', '--json', 'number,title,state,url'], { cwd, env: { ...process.env, GH_PROMPT_DISABLED: '1' } });
 export async function pullRequest(cwd, view = gh) {
   try { return JSON.parse(await view(cwd)); } catch { return null; } // none, no GitHub, or gh not signed in
+}
+
+const refused = (e) => fail(409, e.message.slice(0, 600));
+
+// the current branch to origin: never forced, so a remote that moved on says no
+export async function pushBranch(cwd) {
+  const found = await repo(cwd);
+  if (!found.repo) throw fail(400, 'This folder is not a git repository.');
+  if (found.detached) throw fail(400, 'Switch to a branch first.');
+  if (!lines(await maybe(cwd, 'remote')).includes('origin')) throw fail(400, 'This folder has no remote called origin to push to.');
+  try { await remote(cwd, 'push', ...(found.upstream ? [] : ['-u', 'origin', found.branch])); } catch (e) { throw refused(e); }
+}
+
+// only when it is a straight catch-up; anything else is for you to decide
+export async function pullBranch(cwd) {
+  const found = await repo(cwd);
+  if (!found.repo || found.detached || !found.upstream) throw fail(400, 'This branch has nothing to pull from.');
+  try { await remote(cwd, 'pull', '--ff-only'); } catch (e) { throw refused(e); }
 }

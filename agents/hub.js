@@ -275,6 +275,18 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       const ask = asking && (({ id, kind, title, detail = '' }) => ({ id, kind, title, ...(detail.length > ASK_IN_LIST ? { long: true } : { detail }) }))(asking);
       return { state: asking ? 'needs' : chat.working ? 'working' : done.has(key) ? 'done' : 'idle', line: (asking?.questions?.[0]?.question || asking?.detail || plain(last?.text || '')).slice(0, 140), updated: chat.updated, ...(ask ? { ask } : {}) };
     },
+    // the newest thing the agent said, for showing where a chat stands without opening it
+    async last(key) {
+      await info(key);
+      const items = live.has(key) ? [...live.get(key).items.values()] : await history(key);
+      const said = items.findLast((i) => i.kind === 'assistant' && i.text && !i.parent);
+      return plain(said?.text || '').slice(0, 240);
+    },
+    async search(text) {
+      const found = await db('search', text);
+      if (found === null) throw fail(503, 'Searching conversations needs the chat database, which is not answering.');
+      return found.map(({ key, ...rest }) => ({ id: key, ...rest }));
+    },
     release(key) {
       const chat = live.get(key);
       if (!chat) return;

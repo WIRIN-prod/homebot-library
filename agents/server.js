@@ -15,7 +15,8 @@ import { createStore } from './store.js';
 import { readHistory } from './history-worker.js';
 import { fail, isFolder, MODES } from './check.js';
 import { changes, findFiles, saveUpload, uploaded } from './folder.js';
-import { pullRequest, repo, switchBranch } from './git.js';
+import { latestBuild } from './build.js';
+import { pullBranch, pullRequest, pushBranch, repo, switchBranch } from './git.js';
 
 const digest = (s) => crypto.createHash('sha256').update(s).digest();
 
@@ -66,6 +67,11 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
     const get = req.method === 'GET', post = req.method === 'POST';
     if (url.pathname.startsWith('/api/config/')) return settings(req, res, url, url.pathname.slice('/api/config/'.length));
     if (url.pathname === '/api/chats' && get) return send(res, 200, await hub.list()); // past conversations
+    if (url.pathname === '/api/chats/search' && get) return send(res, 200, { chats: await hub.search(url.searchParams.get('q') || '') });
+    if (url.pathname === '/api/build' && get) {
+      const p = workspace.view().projects.find((x) => x.id === url.searchParams.get('project'));
+      return send(res, 200, { build: p?.cwd ? latestBuild(p.cwd, p.build) : null });
+    }
     if (url.pathname === '/api/workspace' && get) return send(res, 200, workspace.view());
     if (url.pathname === '/api/uploads' && post) {
       const data = await bytes(req);
@@ -78,14 +84,21 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
     if (url.pathname === '/api/changes' && get) return send(res, 200, await changes(folder(url.searchParams.get('cwd'))));
     if (url.pathname === '/api/git' && get) return send(res, 200, await repo(folder(url.searchParams.get('cwd'))));
     if (url.pathname === '/api/git/pr' && get) return send(res, 200, { pr: await pullRequest(folder(url.searchParams.get('cwd'))) });
-    if (url.pathname === '/api/git/switch' && post) {
+    if (url.pathname.startsWith('/api/git/') && post && ['switch', 'push', 'pull'].includes(url.pathname.slice(9))) {
+      const action = url.pathname.slice(9);
       const b = await body(req);
       const found = await repo(folder(b.cwd));
       const inside = (cwd) => cwd === found.root || cwd?.startsWith(`${found.root}/`);
-      // an agent in the middle of editing must not have the files changed under it
-      if (found.repo && workspace.view().sessions.some((s) => (s.state === 'working' || s.state === 'needs') && inside(s.cwd))) throw fail(409, 'A chat is working in this folder. Switch when it has finished.');
-      await switchBranch(b.cwd, String(b.branch || ''));
+      // an agent in the middle of editing must not have the files changed under it (a push changes nothing, so it may go)
+      if (action !== 'push' && found.repo && workspace.view().sessions.some((s) => (s.state === 'working' || s.state === 'needs') && inside(s.cwd))) throw fail(409, `A chat is working in this folder. ${action === 'switch' ? 'Switch' : 'Pull'} when it has finished.`);
+      if (action === 'switch') await switchBranch(b.cwd, String(b.branch || ''));
+      else await (action === 'push' ? pushBranch : pullBranch)(b.cwd);
       return send(res, 200, await repo(b.cwd));
+    }
+    if (url.pathname === '/api/schedules' && post) {
+      const b = await body(req);
+      if (b.remove) { workspace.removeSchedule(String(b.remove)); return send(res, 200, {}); }
+      return send(res, 200, { schedule: await workspace.addSchedule({ project: String(b.project || ''), provider: String(b.provider || ''), chat: String(b.chat || ''), text: b.text, at: b.at, repeat: b.repeat, mode: b.mode }) });
     }
     if (url.pathname === '/api/projects' && post) { workspace.saveProjects((await body(req)).projects); return send(res, 200, {}); }
     if (url.pathname === '/api/sessions' && post) {
@@ -107,7 +120,7 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
       if (action === 'close') { workspace.closeSession(id); return send(res, 200, {}); }
       return send(res, 200, { session: workspace.updateSession(id, b) });
     }
-    const m = url.pathname.match(/^\/api\/chats\/((?:claude|codex):[\w-]{1,100})\/(events|inside|older|stop|answer|unqueue|restart|control)$/);
+    const m = url.pathname.match(/^\/api\/chats\/((?:claude|codex):[\w-]{1,100})\/(events|inside|older|last|stop|answer|unqueue|restart|control)$/);
     if (!m) throw fail(404, 'Not found.');
     const [, id, action] = m;
     if (action === 'events' && get) {
@@ -121,6 +134,7 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
       res.on('close', () => { clearInterval(ping); stop(); });
       return;
     }
+    if (action === 'last' && get) return send(res, 200, { text: await hub.last(id) });
     if (action === 'older' && get) return send(res, 200, await hub.older(id, url.searchParams.get('before') || ''));
     if (action === 'inside' && get) return send(res, 200, { items: await hub.inside(id, url.searchParams.get('parent') || '') });
     if (!post) throw fail(404, 'Not found.');
