@@ -11,7 +11,7 @@ import { Attachment, AttachmentContent, AttachmentGroup, AttachmentMedia, Attach
 import { Bubble, BubbleContent } from '@/components/ui/bubble';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardFooter, CardHeader, CardTitle } from '@/components/ui/card';
-import { Empty, EmptyContent, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty';
+import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from '@/components/ui/empty';
 import { FieldGroup, FieldLegend, FieldSet } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { Marker, MarkerContent, MarkerIcon } from '@/components/ui/marker';
@@ -41,7 +41,6 @@ function Follow({ when }) {
   useEffect(() => { if (when) scrollToEnd(); }, [when, scrollToEnd]);
   return null;
 }
-const STARTERS = ['Explain how this project is laid out', 'What changed since the last commit?', 'Look for bugs in this folder', 'Run the tests and fix what fails'];
 
 // a code block with its language and a copy button
 function CodeBlock({ children, node, ...props }) {
@@ -347,7 +346,6 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
             {id && !view && !sending && <div className="flex flex-col gap-3"><Skeleton className="h-10 w-2/3"/><Skeleton className="h-24 w-full"/></div>}
             {!id && !sending && <Empty className="chat-empty">
               <EmptyHeader><EmptyMedia variant="icon"><AgentIcon className={agentTone}/></EmptyMedia><EmptyTitle className="wrap-anywhere">{PROVIDERS[provider]} is ready in <span className="font-mono text-link">{libraryPath(hostRoot, cwd) || cwd}</span></EmptyTitle></EmptyHeader>
-              {session && !side && <EmptyContent className="gap-1.5">{STARTERS.map((text) => <Button key={text} variant="outline" size="sm" className="starter h-auto w-full justify-start py-2 text-left whitespace-normal" onClick={() => setRestore({ messages: [text] })}>{text}</Button>)}</EmptyContent>}
             </Empty>}
             {view?.older && <Older key={view.older} onLoad={loadOlder}/>}
             {/* with a mouse a message's hidden buttons are themselves the gap to the next one */}
