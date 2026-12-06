@@ -30,7 +30,7 @@ async function open(app) {
 const signIn = async (page) => {
   await page.locator('#password').fill('stage-passphrase-0123');
   await page.getByRole('button', { name: 'Sign in' }).click();
-  await page.locator('.file-grid').waitFor({ timeout: 15000 });
+  await page.locator('.home').waitFor({ timeout: 15000 });
 };
 const side = (page) => page.locator('[data-sidebar="sidebar"]');
 const status = (page, url) => page.evaluate((u) => fetch(u).then((r) => r.status), url);

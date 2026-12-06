@@ -1,8 +1,8 @@
 'use client';
 
 // The way around: a rail (bottom tabs on a phone) and, beside it, the list for the tab you are on.
-import { useEffect, useRef, useState } from 'react';
-import { Blocks, Folder, History, LogOut, MessageCircle, Moon, Plus, Search, Settings, SquareTerminal, Sun, Bell, BellOff, Code2, Asterisk, FolderPlus } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Blocks, Folder, History, House, LogOut, MessageCircle, Moon, Plus, Search, Settings, SquareTerminal, Sun, Bell, BellOff, Code2, Asterisk, FolderPlus } from 'lucide-react';
 import { cn } from 'cn';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -11,15 +11,10 @@ import AppMenu from './app-menu';
 
 const TABS = { chats: ['Chats', MessageCircle], files: ['Files', Folder], history: ['History', History], more: ['Settings', Settings] };
 
-// a phone starts on the lists, and they close when you go somewhere
+// on a phone the lists close when you go somewhere
 function Drawer({ signal }) {
   const { setOpenMobile } = useSidebar();
-  const started = useRef(false);
-  useEffect(() => {
-    if (started.current) return setOpenMobile(false);
-    started.current = true;
-    if (!location.search && matchMedia('(max-width: 767px)').matches) setOpenMobile(true);
-  }, [signal]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setOpenMobile(false); }, [signal]); // eslint-disable-line react-hooks/exhaustive-deps
   return null;
 }
 
@@ -32,19 +27,22 @@ function RailButton({ label, short = label, icon: Icon, active, count, className
   </Button>;
 }
 
-export default function SideBar({ moves, waiting, chats, files, history, notify, theme, onTheme, onLock, onSearch, onCustomize, onStart, onTerminal, onProject }) {
+export default function SideBar({ moves, atHome, onHome, onNewChat, waiting, chats, files, history, notify, theme, onTheme, onLock, onSearch, onCustomize, onStart, onTerminal, onProject }) {
   const [tab, setTab] = useState('chats');
+  const { isMobile } = useSidebar();
+  const covered = atHome && !isMobile; // Home is what you are on, not the list beside it
   const row = (key, label, Icon, onClick, props) => <SidebarMenuItem key={key}><SidebarMenuButton className="h-10 rounded-none px-3.5" onClick={onClick} {...props}><Icon/><span>{label}</span></SidebarMenuButton></SidebarMenuItem>;
-  const rail = (key, extra) => <RailButton key={key} label={TABS[key][0]} icon={TABS[key][1]} active={tab === key} onClick={() => setTab(key)} {...extra}/>;
+  const rail = (key, extra) => <RailButton key={key} label={TABS[key][0]} icon={TABS[key][1]} active={tab === key && !covered} onClick={() => { setTab(key); if (key === 'chats' && covered) onNewChat(); }} {...extra}/>;
   return <>
     <Drawer signal={moves}/>
     <Sidebar>
       <div className="flex min-h-0 flex-1 max-md:flex-col-reverse">
         <nav className="flex w-13 shrink-0 flex-col bg-rail max-md:w-full max-md:flex-row" aria-label="Sections">
+          <RailButton label="Home" icon={House} active={atHome} onClick={onHome}/>
           {rail('chats', { count: waiting })}
           {rail('files')}
           {rail('history')}
-          <RailButton label="Customize" icon={Blocks} className="max-md:hidden" onClick={onCustomize}/>
+          <RailButton label="Customize" icon={Blocks} className="max-md:hidden" onClick={() => onCustomize()}/>
           {rail('more', { short: 'More', className: 'md:mt-auto' })}
         </nav>
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -55,6 +53,7 @@ export default function SideBar({ moves, waiting, chats, files, history, notify,
               <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm"/>} aria-label="New session" title="New session in this folder"><Plus/></DropdownMenuTrigger>
               <DropdownMenuContent className="w-44" align="end">
                 <DropdownMenuGroup>
+                  <DropdownMenuItem onClick={onNewChat}><MessageCircle/>New chat</DropdownMenuItem>
                   <DropdownMenuItem onClick={() => onStart('claude')}><Asterisk/>Claude</DropdownMenuItem>
                   <DropdownMenuItem onClick={() => onStart('codex')}><Code2/>Codex</DropdownMenuItem>
                   <DropdownMenuItem onClick={onTerminal}><SquareTerminal/>Terminal</DropdownMenuItem>
@@ -70,7 +69,7 @@ export default function SideBar({ moves, waiting, chats, files, history, notify,
             {/* always there: the Android app is told its setting when this loads */}
             <SidebarMenu className={cn(tab !== 'more' && 'hidden')}>
               {row('notify', notify.on ? 'Notifications: on' : 'Notifications: off', notify.on ? Bell : BellOff, notify.toggle, { 'aria-label': 'Agent notifications', 'aria-pressed': notify.on })}
-              <SidebarMenuItem className="md:hidden"><SidebarMenuButton className="h-10 rounded-none px-3.5" onClick={onCustomize}><Blocks/><span>Customize</span></SidebarMenuButton></SidebarMenuItem>
+              <SidebarMenuItem className="md:hidden"><SidebarMenuButton className="h-10 rounded-none px-3.5" onClick={() => onCustomize()}><Blocks/><span>Customize</span></SidebarMenuButton></SidebarMenuItem>
               <AppMenu/>
               {row('theme', theme === 'dark' ? 'Light theme' : 'Dark theme', theme === 'dark' ? Sun : Moon, onTheme)}
               {row('lock', 'Lock library', LogOut, onLock)}

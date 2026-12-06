@@ -23,9 +23,11 @@ import { Spinner } from '@/components/ui/spinner';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { Trace, TraceIcon, TraceLine, TraceTitle } from '@/components/ui/trace';
 import Composer, { setDraft } from './composer';
+import GitBar from './git-bar';
+import { useCommands } from './use-commands';
 import { AGENT_ICON } from './projects';
-import { ChangesSheet, ChatMenu, ContextDialog, McpDialog, RestoreDialog } from './chat-controls';
 import SessionPanel from './session-panel';
+import { ChangesSheet, ChatMenu, ContextDialog, McpDialog, RestoreDialog } from './chat-controls';
 import { AgentCard, Steps, Thinking, Tool } from './steps';
 import FileDrawer from './file-drawer';
 import UsageBar from './usage';
@@ -162,7 +164,7 @@ function Older({ onLoad }) {
   return <Button ref={here} variant="ghost" size="sm" className="older-messages self-center" disabled={busy} onClick={() => load.current()}>{busy ? 'Loading…' : 'Show older messages'}</Button>;
 }
 
-export default function ChatPane({ session, chatId, past, hostRoot, home, onBack, onShowFiles, onReopen, onOpenSession, refresh, nav, side }) {
+export default function ChatPane({ session, chatId, onCustomize, hostRoot, home, onBack, onShowFiles, onReopen, onOpenSession, refresh, nav, side }) {
   const [view, setView] = useState(null);
   const [started, setStarted] = useState('');
   const [error, setError] = useState('');
@@ -185,6 +187,13 @@ export default function ChatPane({ session, chatId, past, hostRoot, home, onBack
   // settings are shown as soon as they are picked; the session list catches up
   const [picked, setPicked] = useState({});
   const current = session && { ...session, ...picked };
+  const [past, setPast] = useState(null); // a past chat's title, folder, and whether its original is gone
+  useEffect(() => {
+    if (session || !chatId) return;
+    let stale = false;
+    agentApi('chats').then((d) => { if (!stale) setPast(d.chats.find((c) => c.id === chatId) || null); }, () => {});
+    return () => { stale = true; };
+  }, [!!session, chatId]);
   const id = session?.chat || started || chatId || '';
   const provider = session?.provider || id.split(':')[0];
   const cwd = session?.cwd || past?.cwd || '';
@@ -224,7 +233,10 @@ export default function ChatPane({ session, chatId, past, hostRoot, home, onBack
     const result = await act(`chats/${id}/stop`, {});
     if (result?.queued?.length) setRestore({ messages: result.queued.map((q) => q.text) }); // back into the box
   };
+  const commands = useCommands({ provider, cwd, onCustomize, onDone: () => setCatalogRound((n) => n + 1) });
   async function send({ text, files }) {
+    const ours = commands.run(text, files);
+    if (ours) { setError(''); return ours; }
     const shown = files.length ? `${text}\n\nAttached files:\n${files.join('\n')}` : text;
     if (!working) setSending(shown);
     setSent((n) => n + 1);
@@ -360,12 +372,13 @@ export default function ChatPane({ session, chatId, past, hostRoot, home, onBack
           <Button size="sm" variant="outline" onClick={() => resume('cancel')}>Don’t continue</Button>
         </div>
       </Alert>}
-      {notice && <Marker className="text-xs" role="status"><MarkerContent>{notice}</MarkerContent></Marker>}
-      {error && <Alert variant="destructive" className="chat-error"><AlertDescription>{error}</AlertDescription></Alert>}
+      {(notice || commands.notice) && <Marker className="chat-notice text-xs" role="status"><MarkerContent>{commands.notice || notice}</MarkerContent></Marker>}
+      {(error || commands.error) && <Alert variant="destructive" className="chat-error"><AlertDescription>{error || commands.error}</AlertDescription></Alert>}
       {view?.queue?.map((q) => <div key={q.id} className="queued flex items-center gap-2 rounded-lg border border-dashed px-3 py-1 text-sm">
         <span className="shrink-0 text-xs text-muted-foreground">Next</span><span className="min-w-0 flex-1 truncate">{splitAttached(q.text).text}</span>
         <Button variant="ghost" size="icon-xs" onClick={() => act(`chats/${id}/unqueue`, { queueId: q.id })} aria-label="Remove queued message"><X/></Button>
       </div>)}
+      {!side && cwd && <GitBar cwd={cwd} round={round}/>}
       {session ? <Composer session={current} provider={provider} cwd={cwd} catalog={catalog} busy={working} canStop={!!id && !restarting} restore={restore}
           onSend={send} onStop={stop} onChange={change}
           extra={{ side, info: !side && <>
@@ -393,7 +406,7 @@ export default function ChatPane({ session, chatId, past, hostRoot, home, onBack
       <Sheet open={!!sideChat} onOpenChange={(next) => !next && closeSide()}>
         <SheetContent className="data-[side=right]:w-full data-[side=right]:sm:max-w-xl">
           <SheetHeader><SheetTitle>Side chat</SheetTitle><SheetDescription>Knows this conversation. Nothing here is added to it.</SheetDescription></SheetHeader>
-          <div className="min-h-0 flex-1">{sideChat && <ChatPane key={sideChat.id} side session={sideChat} hostRoot={hostRoot} home={home} refresh={refresh}/>}</div>
+          <div className="min-h-0 flex-1">{sideChat && <ChatPane key={sideChat.id} side session={sideChat} onCustomize={onCustomize} hostRoot={hostRoot} home={home} refresh={refresh}/>}</div>
         </SheetContent>
       </Sheet>
     </>}

@@ -10,26 +10,16 @@ import { agentApi, PROVIDERS, resetsIn } from '../../lib/chat';
 
 const clock = (at) => new Date(at).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' });
 const tone = (left) => (left <= 20 ? '**:data-[slot=progress-indicator]:bg-destructive' : '**:data-[slot=progress-indicator]:bg-sidebar-primary');
-// in a narrow pane the meters take their own line under the title
 // in a narrow pane the meters take their own line under the title; in a middling one they shorten, to leave the chat's name room
 const STRIP = 'usage flex items-center gap-x-4 gap-y-1 text-xs text-muted-foreground @max-4xl:order-last @max-4xl:w-full @max-4xl:flex-wrap';
 
-// turn: changes when a reply finishes, which is when the numbers move
-export default function UsageBar({ provider, turn }) {
+// past its reset time a window is empty again, even before the next answer says so
+export const windowsOf = (got, now) => (got.windows || []).map((w) => ({ ...w, left: w.resets && w.resets <= now ? 100 : Math.max(0, 100 - w.used) }));
+
+// got: null until it answers, and when the agent service is too old to say
+export function useUsage(provider, turn) {
   const [got, setGot] = useState(null);
   const [now, setNow] = useState(0);
-  const [open, setOpen] = useState(false);
-
-  useEffect(() => {
-    let chosen = null;
-    try { chosen = localStorage.getItem('homebot-usage'); } catch {}
-    setOpen(chosen ? chosen === 'shown' : window.innerWidth >= 768); // a phone has no room to spare
-  }, []);
-  const show = (next) => {
-    setOpen(next);
-    try { localStorage.setItem('homebot-usage', next ? 'shown' : 'hidden'); } catch {}
-  };
-
   useEffect(() => {
     let stale = false;
     const look = () => {
@@ -43,9 +33,26 @@ export default function UsageBar({ provider, turn }) {
     return () => { stale = true; clearInterval(timer); };
   }, [provider, turn]);
 
-  if (got?.provider !== provider) return null;
-  // past its reset time a window is empty again, even before the next answer says so
-  const windows = (got.windows || []).map((w) => ({ ...w, left: w.resets && w.resets <= now ? 100 : Math.max(0, 100 - w.used) }));
+  return { got: got?.provider === provider ? got : null, now };
+}
+
+// turn: changes when a reply finishes, which is when the numbers move
+export default function UsageBar({ provider, turn }) {
+  const { got, now } = useUsage(provider, turn);
+  const [open, setOpen] = useState(false);
+
+  useEffect(() => {
+    let chosen = null;
+    try { chosen = localStorage.getItem('homebot-usage'); } catch {}
+    setOpen(chosen ? chosen === 'shown' : window.innerWidth >= 768); // a phone has no room to spare
+  }, []);
+  const show = (next) => {
+    setOpen(next);
+    try { localStorage.setItem('homebot-usage', next ? 'shown' : 'hidden'); } catch {}
+  };
+
+  if (!got) return null;
+  const windows = windowsOf(got, now);
   if (!open) {
     const low = windows.some((w) => w.left <= 20);
     return <Button variant="ghost" size="icon-sm" className={cn('usage-show', low && 'text-destructive')} onClick={() => show(true)} aria-label="Show usage" title={windows.map((w) => `${w.label}: ${w.left}% left`).join(', ') || 'Usage'}><Gauge/></Button>;

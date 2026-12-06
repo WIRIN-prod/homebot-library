@@ -1,0 +1,67 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { homebotCommand, runHomebotCommand } from '../lib/chat.js';
+
+const run = (text, provider = 'claude') => homebotCommand(text, provider, '/work');
+
+test('what is not one of Homebot’s commands goes to the agent', () => {
+  for (const text of ['hello', '/compact', '/pluginfoo', 'see /mcp', '/review the diff']) assert.equal(run(text), null);
+  assert.equal(run('/plugin', 'codex'), null);
+});
+
+test('/plugin and /mcp alone open their screens', () => {
+  for (const text of ['/plugin', '/plugins', '/plugin list', '/plugin marketplace']) assert.deepEqual(run(text), { open: 'plugins' });
+  for (const text of ['/mcp', '/mcp list ']) assert.deepEqual(run(text), { open: 'mcp' });
+});
+
+test('plugin commands do what the terminal’s would', () => {
+  assert.deepEqual(run('/plugin install charts@market').plugin, { action: 'install', id: 'charts@market' });
+  assert.deepEqual(run('/plugins uninstall charts@market').plugin, { action: 'uninstall', id: 'charts@market' });
+  assert.deepEqual(run('/plugin marketplace add owner/repo').plugin, { action: 'marketplaceAdd', source: 'owner/repo' });
+  assert.deepEqual(run('/plugin marketplace remove market').plugin, { action: 'marketplaceRemove', id: 'market' });
+  assert.match(run('/plugin install').error, /name/);
+  assert.match(run('/plugin frobnicate x').error, /install/);
+});
+
+test('mcp add takes the forms the terminal does', () => {
+  assert.deepEqual(run('/mcp add notes -- npx -y notes-server --port 3').mcpAdd,
+    { name: 'notes', type: 'stdio', command: 'npx', args: ['-y', 'notes-server', '--port', '3'], url: '', env: {}, headers: {}, agents: ['claude'], scope: 'local', cwd: '/work' });
+  const web = run('/mcp add --transport http --scope user -H "Authorization: Bearer abc" docs https://example.com/mcp').mcpAdd;
+  assert.deepEqual([web.name, web.type, web.url, web.scope, web.headers], ['docs', 'http', 'https://example.com/mcp', 'user', { Authorization: 'Bearer abc' }]);
+  assert.deepEqual(run('/mcp add -e KEY=a=b srv -- run').mcpAdd.env, { KEY: 'a=b' });
+  assert.deepEqual(run('/mcp add srv -- run', 'codex').mcpAdd.agents, ['codex']);
+  assert.deepEqual(run('claude mcp add srv -- run'), null);
+  assert.equal(run('/mcp remove notes').mcpRemove, 'notes');
+  assert.match(run('/mcp add onlyname').error, /\/mcp add/);
+  assert.match(run('/mcp add --wat x y').error, /--wat/);
+});
+
+const fakeApi = (servers) => {
+  const calls = [];
+  return { calls, api: async (path, body) => { calls.push([path, body]); return body ? {} : { servers }; } };
+};
+
+test('plugin and mcp commands go to the settings routes', async () => {
+  const { calls, api } = fakeApi([]);
+  await runHomebotCommand({ plugin: { action: 'install', id: 'a@b' } }, 'claude', '/p', api);
+  await runHomebotCommand({ mcpAdd: { name: 'x' } }, 'claude', '/p', api);
+  assert.deepEqual(calls, [['config/plugins', { action: 'install', id: 'a@b' }], ['config/mcp', { name: 'x' }]]);
+});
+
+test('/mcp remove takes only this agent’s server that this folder can see', async () => {
+  const { calls, api } = fakeApi([
+    { agent: 'codex', name: 'x', scope: 'user', cwd: '' },
+    { agent: 'claude', name: 'x', scope: 'local', cwd: '/other' },
+    { agent: 'claude', name: 'x', scope: 'local', cwd: '/p' },
+  ]);
+  await runHomebotCommand({ mcpRemove: 'x' }, 'claude', '/p', api);
+  assert.deepEqual(calls[1], ['config/mcp/remove', { agent: 'claude', name: 'x', scope: 'local', cwd: '/p' }]);
+});
+
+test('/mcp remove says when there is nothing, or more than one, by that name', async () => {
+  const none = fakeApi([]);
+  await assert.rejects(runHomebotCommand({ mcpRemove: 'x' }, 'claude', '/p', none.api), /No server called x/);
+  const two = fakeApi([{ agent: 'claude', name: 'x', scope: 'user', cwd: '' }, { agent: 'claude', name: 'x', scope: 'local', cwd: '/p' }]);
+  await assert.rejects(runHomebotCommand({ mcpRemove: 'x' }, 'claude', '/p', two.api), /more than one/);
+  assert.equal(two.calls.length, 1);
+});

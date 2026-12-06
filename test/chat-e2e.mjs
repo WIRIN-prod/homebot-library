@@ -447,7 +447,9 @@ try {
   const phone = await open({ viewport: { width: 390, height: 780 }, hasTouch: true, isMobile: true });
   await login(phone);
   await check('phone: open a session from the drawer, nothing spills sideways', async () => {
-    await side(phone).locator('.chat-row').first().waitFor({ timeout: 8000 }); // a phone starts on the list
+    await phone.locator('.home').waitFor({ timeout: 8000 }); // a phone starts on Home, with the lists one tap away
+    await phone.getByRole('button', { name: /^Toggle navigation/ }).click();
+    await side(phone).locator('.chat-row').first().waitFor({ timeout: 8000 });
     await phone.screenshot({ path: `${SHOTS}/projects-phone.png` });
     await side(phone).locator('.chat-row', { hasText: 'please run the tests' }).locator('.session-open').click();
     await said(phone, 'You chose Blue.');

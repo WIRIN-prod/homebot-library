@@ -84,7 +84,7 @@ try {
     await page.keyboard.press('Control+u');
   });
   await check('sidebar lists sessions beside files', async () => {
-    await page.goto(BASE);
+    await page.goto(`${BASE}/?path=`);
     await side().getByRole('button', { name: 'Files', exact: true }).click();
     await side().getByRole('button', { name: /All files/ }).waitFor();
     await side().getByRole('button', { name: 'Chats', exact: true }).click();
@@ -117,7 +117,7 @@ try {
   });
   await check('files keep working while the terminal server is down', async () => {
     stage('engine-stop');
-    await page.goto(BASE);
+    await page.goto(`${BASE}/?path=`);
     await page.locator('.file-grid').waitFor();
     await side().getByText('Can’t reach the terminal server.').waitFor({ timeout: 8000 });
     stage('engine-start');
@@ -408,7 +408,7 @@ try {
     const count = () => loads++;
     page.on('load', count);
     try {
-      await page.goto(BASE);
+      await page.goto(`${BASE}/?path=`);
       await page.locator('.file-grid').waitFor();
       await page.waitForTimeout(5000);
       assert.equal(loads, 1, `page loaded ${loads} times`);

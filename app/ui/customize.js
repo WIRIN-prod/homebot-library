@@ -183,12 +183,12 @@ function Plugins({ onAsk }) {
   </div>;
 }
 
-export default function Customize({ open, onClose }) {
+export default function Customize({ open, onClose, tab = 'mcp' }) {
   const [ask, setAsk] = useState(null);
   return <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
     <DialogContent className="customize flex max-h-[85dvh] min-h-80 flex-col sm:max-w-2xl">
       <DialogHeader><DialogTitle>Customize</DialogTitle><DialogDescription>What Claude and Codex on this server can use.</DialogDescription></DialogHeader>
-      <Tabs defaultValue="mcp" className="min-h-0 flex-1">
+      <Tabs defaultValue={tab} className="min-h-0 flex-1">
         <TabsList><TabsTrigger value="mcp">MCP servers</TabsTrigger><TabsTrigger value="skills">Skills</TabsTrigger><TabsTrigger value="plugins">Plugins</TabsTrigger></TabsList>
         <TabsContent value="mcp" className="min-h-0 overflow-auto"><Servers onAsk={setAsk}/></TabsContent>
         <TabsContent value="skills" className="min-h-0 overflow-auto"><Skills/></TabsContent>
