@@ -12,11 +12,12 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem,
 import { Field, FieldGroup, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
 import { ScrollArea } from '@/components/ui/scroll-area';
+import { Switch } from '@/components/ui/switch';
 import { SidebarGroup, SidebarGroupContent, SidebarGroupLabel, SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarMenuSkeleton } from '@/components/ui/sidebar';
 import { same } from '../../lib/same';
 import SessionRow, { WaitingRow } from './session-row';
 import { Problem, ProjectSelect, useLast } from './forms';
-import { agentApi, ago, newProject, projectFor, PROVIDERS, relOf } from '../../lib/chat';
+import { agentApi, ago, isClutter, newProject, projectFor, PROVIDERS, relOf } from '../../lib/chat';
 import { hostPath } from '../../lib/terminal/api';
 import { SessionList, terminalState } from './sessions';
 import { wantsHiddenUpdates } from './agents';
@@ -86,17 +87,23 @@ function Group({ label, children, className }) {
 }
 
 // every conversation there has been, so the closed ones can sit under their project
-function useClosed(openChats) {
-  const [chats, setChats] = useState([]);
+export function useChats(openChats) {
+  const [got, setGot] = useState({ chats: null, error: '' });
   const key = openChats.join(' '); // asked again at once when a session opens or closes
   useEffect(() => {
-    const load = () => agentApi('chats').then((d) => setChats((old) => same(old, d.chats)), () => {}); // History says what went wrong
+    const load = () => agentApi('chats').then((d) => setGot((old) => same(old, { chats: d.chats, error: d.errors.join('. ') })), (e) => setGot((old) => same(old, { ...old, error: e.message })));
     load();
     const timer = setInterval(() => { if (!document.hidden) load(); }, 15000);
     return () => clearInterval(timer);
   }, [key]);
+  return got;
+}
+
+// closed ones worth listing, newest first
+function useClosed(openChats, projects) {
+  const { chats } = useChats(openChats);
   const open = new Set(openChats);
-  return chats.filter((c) => !open.has(c.id)).sort((a, b) => b.updated - a.updated);
+  return (chats || []).filter((c) => !open.has(c.id) && !isClutter(c, projects)).sort((a, b) => b.updated - a.updated);
 }
 
 const FEW = 3; // closed ones shown before "more"
@@ -106,7 +113,7 @@ const stored = (key) => { try { return JSON.parse(localStorage.getItem(key)) || 
 export function ChatList({ workspace, terminals, notify, activeChat, activeTerm, folder, onFolder, onStart, onTerminal, onOpenChat, onReopen, onEditChat, onOpenTerm, onGo, onEditTerm, onEditProject, onAnswer }) {
   const { projects, loaded, error } = workspace;
   const sessions = workspace.sessions.filter((s) => !s.side); // side chats live in their own sheet
-  const closed = useClosed(workspace.sessions.map((s) => s.chat).filter(Boolean));
+  const closed = useClosed(workspace.sessions.map((s) => s.chat).filter(Boolean), projects);
   const [folded, setFolded] = useState({}); // what you chose; otherwise a project with something open is open
   const [all, setAll] = useState({});
   useEffect(() => { setFolded(stored('homebot-projects-open')); }, []);
@@ -188,7 +195,8 @@ export function ChatList({ workspace, terminals, notify, activeChat, activeTerm,
   </>;
 }
 
-export function PastChats({ openChats, active, onOpen }) {
+export function PastChats({ openChats, projects, active, onOpen }) {
+  const [everything, setEverything] = useState(false);
   const [chats, setChats] = useState(null);
   const [filter, setFilter] = useState('');
   const [error, setError] = useState('');
@@ -199,9 +207,12 @@ export function PastChats({ openChats, active, onOpen }) {
     return () => clearInterval(timer);
   }, []);
   const want = filter.trim().toLowerCase();
-  const list = (chats || []).filter((c) => !openChats.has(c.id) && (!want || `${c.title} ${c.cwd} ${PROVIDERS[c.provider]}`.toLowerCase().includes(want)));
+  const closed = (chats || []).filter((c) => !openChats.has(c.id));
+  const hidden = closed.filter((c) => isClutter(c, projects)).length;
+  const list = closed.filter((c) => (everything || !isClutter(c, projects)) && (!want || `${c.title} ${c.cwd} ${PROVIDERS[c.provider]}`.toLowerCase().includes(want)));
   return <SidebarGroup className="gap-1 px-0">
     <div className="px-2.5"><Input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Find a past chat…" aria-label="Find a past chat"/></div>
+    {hidden > 0 && <label className="show-clutter flex items-center gap-2 px-3.5 py-1 text-xs text-muted-foreground"><Switch size="sm" checked={everything} onCheckedChange={setEverything}/>Show {hidden} test and cron chats</label>}
     {error && <Alert variant="destructive" className="mx-2.5 w-auto"><AlertDescription>{error}</AlertDescription></Alert>}
     <SidebarMenu>
       {!chats && !error && <><SidebarMenuSkeleton/><SidebarMenuSkeleton/></>}

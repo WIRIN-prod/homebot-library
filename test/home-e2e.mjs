@@ -44,7 +44,7 @@ try {
     await page.goto(BASE);
     const home = page.locator('.home');
     await home.locator('.home-project', { hasText: 'Repo' }).getByText('1 uncommitted').waitFor();
-    for (const name of ['Waiting for you', 'Running now', 'Projects', 'Recent chats', 'Usage left']) await home.getByRole('region', { name }).waitFor();
+    for (const name of ['Now', 'Projects', 'Recent chats', 'Usage left']) await home.getByRole('region', { name }).waitFor();
     await page.screenshot({ path: `${SHOTS}/home.png` });
   });
   await check('a project on Home starts a new chat there, with its git details', async () => {
@@ -114,6 +114,48 @@ try {
     await page.locator('.new-chat').waitFor();
     await page.goBack();
     await page.locator('.home').waitFor();
+  });
+  await check('Home shows where a project stands, and Status asks for it', async () => {
+    await page.goto(BASE);
+    const row = page.locator('.home-project', { hasText: 'Repo' });
+    await row.locator('.last-said', { hasText: 'You said: hello from home' }).waitFor();
+    await page.screenshot({ path: `${SHOTS}/home.png` });
+    await row.getByRole('button', { name: 'Ask Repo for its status' }).click();
+    await page.locator('.chat-pane .msg-user', { hasText: 'status' }).waitFor();
+    await page.locator('.chat-pane .msg-agent', { hasText: 'You said: status' }).waitFor();
+  });
+  await check('quick replies send in one tap, and can be changed', async () => {
+    const replies = page.getByRole('group', { name: 'Quick replies' });
+    await replies.getByRole('button', { name: 'continue' }).click();
+    await page.locator('.chat-pane .msg-agent', { hasText: 'You said: continue' }).waitFor();
+    await replies.getByRole('button', { name: 'Edit quick replies' }).click();
+    await page.getByRole('textbox', { name: 'Quick replies, one to a line' }).fill('ship it');
+    await page.getByRole('button', { name: 'Save' }).click();
+    await page.reload();
+    await replies.getByRole('button', { name: 'ship it' }).waitFor();
+    await page.locator('.chat-pane .git-bar').waitFor();
+    assert.equal(await replies.getByRole('button', { name: 'retry' }).count(), 0);
+    await page.screenshot({ path: `${SHOTS}/chat-git.png` });
+  });
+  await check('test runs and cron chats are kept out of History until asked for', async () => {
+    for (const text of ['[cron:1 nightly] review', 'throwaway test']) {
+      const id = await page.evaluate(async (text) => {
+        const call = (path, body) => fetch(`/agents/api/${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json());
+        const { session } = await call('sessions', { provider: 'claude', cwd: '/tmp' });
+        await call(`sessions/${session.id}/send`, { text });
+        await new Promise((r) => setTimeout(r, 800));
+        return session.id;
+      }, text);
+      assert.equal(await post(page, `/agents/api/sessions/${id}/close`, {}), 200);
+    }
+    await page.goto(BASE);
+    const side = page.locator('[data-sidebar="sidebar"]');
+    await side.getByRole('button', { name: 'History', exact: true }).click();
+    await side.getByText('Show 2 test and cron chats').waitFor();
+    assert.equal(await side.locator('.past-row', { hasText: 'throwaway test' }).count(), 0);
+    assert.equal(await page.locator('.home-recent', { hasText: 'throwaway test' }).count(), 0);
+    await side.getByRole('switch').click();
+    await side.locator('.past-row', { hasText: 'throwaway test' }).waitFor();
   });
   await check('a closed chat can be read from History with its title', async () => {
     assert.equal(await post(page, `/agents/api/sessions/${made}/close`, {}), 200);

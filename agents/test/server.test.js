@@ -121,3 +121,14 @@ test('two messages at once to an old chat start one agent', async (t) => {
   assert.deepEqual(results.map((r) => r.value?.queued).sort(), [false, true]); // the second waits
   assert.equal(opened, 1);
 });
+
+test('a chat’s last answer, without opening it', async (t) => {
+  const s = await start();
+  t.after(s.close);
+  const { id } = await s.open('claude', 'hello');
+  await s.watch(id, (v) => v.state !== 'working' && texts(v).includes('You said: hello'));
+  const r = await s.call(`/api/chats/${id}/last`);
+  assert.equal(r.status, 200);
+  assert.equal(r.body.text, 'You said: hello');
+  assert.equal((await s.call('/api/chats/claude:nothing/last')).status, 404);
+});

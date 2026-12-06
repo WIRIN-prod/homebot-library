@@ -214,6 +214,16 @@ export default function Shell({ hostRoot, home }) {
     catch (e) { showToast(e.message); }
   }
 
+  // one word to a chat from Home, opening it first if it was closed, then show the answer
+  async function say(chat, text) {
+    try {
+      const open = workspace.sessions.find((s) => s.chat === chat.id) || (await agentApi('sessions', { chat: chat.id })).session;
+      await agentApi(`sessions/${open.id}/send`, { text });
+      await workspace.refresh();
+      openChat(open.id);
+    } catch (e) { showToast(e.message); }
+  }
+
   function libraryEntry(item) {
     if (item.kind === 'folder') {
       const isOpen = Boolean(navExpanded[item.path]);
@@ -266,11 +276,11 @@ export default function Shell({ hostRoot, home }) {
         onFolder={browse} onStart={(provider, p) => startChat(provider, p.cwd || hereOnDisk, p.id)} onTerminal={(p) => setDialog({ type: 'new', cwd: p.cwd || hereOnDisk, project: p.id })}
         onOpenChat={openChat} onReopen={reopen} onEditChat={setChatDialog} onOpenTerm={openSession} onGo={openAgent} onEditTerm={setDialog} onEditProject={setProjectDialog} onAnswer={answer}/>}
       files={filesList}
-      history={<PastChats openChats={new Set(workspace.sessions.map((s) => s.chat))} active={past} onOpen={openPast}/>}/>
+      history={<PastChats openChats={new Set(workspace.sessions.map((s) => s.chat))} projects={projects} active={past} onOpen={openPast}/>}/>
 
     <SidebarInset className="min-h-0 min-w-0 overflow-hidden">
       {atHome ? <HomeScreen workspace={workspace} terminals={{ sessions, error }} nav={<NavButton waiting={agentList.waiting} top/>}
-        onNewChat={newChat} onFiles={browse} onOpenChat={openChat} onReopen={(id, readOnly) => (readOnly ? openPast(id) : reopen(id))} onEditChat={setChatDialog} onOpenTerm={openSession} onGo={openAgent} onEditTerm={setDialog} onAnswer={answer}/>
+        onNewChat={newChat} onSay={say} onFiles={browse} onOpenChat={openChat} onReopen={(id, readOnly) => (readOnly ? openPast(id) : reopen(id))} onEditChat={setChatDialog} onOpenTerm={openSession} onGo={openAgent} onEditTerm={setDialog} onAnswer={answer}/>
       : <ResizablePanelGroup orientation="horizontal" className="min-h-0"
         defaultLayout={{ files: readSplit(), side: 100 - readSplit() }}
         onLayoutChanged={(layout) => { if (layout.files && layout.side) try { localStorage.setItem('homebot-split', layout.files); } catch {} }}>
