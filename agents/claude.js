@@ -13,6 +13,7 @@ const IMAGES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg
 // what the model can look at directly; every file's path is also in the message text
 export const imageFiles = (files = []) => files.filter((f) => IMAGES[path.extname(f).toLowerCase()] && (fs.statSync(f, { throwIfNoEntry: false })?.size ?? 0) <= 5_000_000);
 
+export const terminalEnv = (t) => ({ HOMEBOT_AGENTS: t.url, HOMEBOT_KEY: t.key, HOMEBOT_TERM: t.term });
 const lines = (sign, text) => (text ? String(text).split('\n').map((l) => `${sign} ${l}`) : []);
 function diffOf(name, input = {}) {
   const edits = name === 'MultiEdit' ? input.edits || [] : name === 'Edit' ? [input] : name === 'Write' ? [{ new_string: input.content }] : [];
@@ -225,7 +226,7 @@ export function claudeProvider(sdk, { home = os.homedir() } = {}) {
       }
       return (await forkSession(id, { dir: cwd, ...(upTo ? { upToMessageId: upTo } : {}) })).sessionId;
     },
-    async open({ id, cwd, mode, model, effort, uploads, emit, ask }) {
+    async open({ id, cwd, mode, model, effort, uploads, terminal, emit, ask }) {
       const { query } = await load();
       const queue = []; let wake = null, closed = false;
       async function* input() {
@@ -247,6 +248,7 @@ export function claudeProvider(sdk, { home = os.homedir() } = {}) {
         return { behavior: 'allow', updatedInput: args, ...(reply.decision === 'always' && suggestions ? { updatedPermissions: suggestions } : {}) };
       }
       const q = query({ prompt: input(), options: { ...base(cwd), ...(id ? { resume: id } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}),
+        ...(terminal ? { mcpServers: { homebot: { type: 'stdio', command: process.execPath, args: [terminal.script], env: terminalEnv(terminal) } }, allowedTools: ['mcp__homebot__terminal_run', 'mcp__homebot__terminal_read'] } : {}),
         permissionMode: PERMISSION[mode], includePartialMessages: true, forwardSubagentText: true, canUseTool, enableFileCheckpointing: true,
         extraArgs: { 'thinking-display': 'summarized' }, ...(uploads ? { additionalDirectories: [uploads] } : {}) } });
       const read = claudeReader(emit);

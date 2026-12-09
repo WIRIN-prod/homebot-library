@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import os from 'node:os';
 import readline from 'node:readline';
 import { fingerprint } from './config.js';
-import { clip, imageFiles } from './claude.js';
+import { clip, imageFiles, terminalEnv } from './claude.js';
 
 const POLICY = { ask: { approvalPolicy: 'untrusted', sandbox: 'workspace-write' }, edits: { approvalPolicy: 'on-request', sandbox: 'workspace-write' }, read: { approvalPolicy: 'on-request', sandbox: 'read-only' } };
 const STATUS = { inProgress: 'running', completed: 'ok', failed: 'error', declined: 'error' };
@@ -117,8 +117,9 @@ export function codexProvider(server = rpc()) {
       }
       return (await server.call('thread/fork', { threadId: id, excludeTurns: true, ...(lastTurnId ? { lastTurnId } : {}) })).thread.id;
     },
-    async open({ id, cwd, mode, model, effort, emit, ask }) {
-      const params = { ...POLICY[mode], ...(model ? { model } : {}) };
+    async open({ id, cwd, mode, model, effort, terminal, emit, ask }) {
+      const params = { ...POLICY[mode], ...(model ? { model } : {}),
+        ...(terminal ? { config: { mcp_servers: { homebot: { command: process.execPath, args: [terminal.script], env: terminalEnv(terminal), default_tools_approval_mode: 'approve' } } } } : {}) };
       const opened = await (id ? server.call('thread/resume', { threadId: id, ...params, excludeTurns: true }) : server.call('thread/start', { cwd, ...params }))
         .catch((e) => { throw /active writer/.test(e.message) ? new Error('This conversation is open somewhere else, such as a terminal. Close it there first.') : e; });
       const threadId = opened.thread.id;

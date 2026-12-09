@@ -237,6 +237,7 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
   async function send({ text, files }) {
     const ours = commands.run(text, files);
     if (ours) { setError(''); return ours; }
+    text = commands.take(text);
     const shown = files.length ? `${text}\n\nAttached files:\n${files.join('\n')}` : text;
     if (!working) setSending(shown);
     setSent((n) => n + 1);
@@ -371,6 +372,7 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
           <Button size="sm" variant="outline" onClick={() => resume('cancel')}>Don’t continue</Button>
         </div>
       </Alert>}
+      {commands.ran.map((r, i) => <Marker key={i} className="chat-ran text-xs"><MarkerContent><pre className="max-h-40 overflow-auto font-mono whitespace-pre-wrap">{`$ ${r.command}\n${r.output}${r.exit ? `\n(exit ${r.exit})` : ''}`}</pre></MarkerContent></Marker>)}
       {(notice || commands.notice) && <Marker className="chat-notice text-xs" role="status"><MarkerContent>{commands.notice || notice}</MarkerContent></Marker>}
       {(error || commands.error) && <Alert variant="destructive" className="chat-error"><AlertDescription>{error || commands.error}</AlertDescription></Alert>}
       {view?.queue?.map((q) => <div key={q.id} className="queued flex items-center gap-2 rounded-lg border border-dashed px-3 py-1 text-sm">

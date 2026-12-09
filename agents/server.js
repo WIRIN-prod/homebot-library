@@ -16,6 +16,7 @@ import { readHistory } from './history-worker.js';
 import { fail, isFolder, MODES } from './check.js';
 import { changes, findFiles, saveUpload, uploaded } from './folder.js';
 import { latestBuild } from './build.js';
+import { shell } from './terminal.js';
 import { pullBranch, pullRequest, pushBranch, repo, switchBranch } from './git.js';
 
 const digest = (s) => crypto.createHash('sha256').update(s).digest();
@@ -95,6 +96,15 @@ export function createServer({ hub, workspace, key, uploads = UPLOADS, config = 
       else await (action === 'push' ? pushBranch : pullBranch)(b.cwd);
       return send(res, 200, await repo(b.cwd));
     }
+    if (url.pathname === '/api/shell' && post) { // `!command` in a chat box
+      const b = await body(req);
+      if (typeof b.command !== 'string' || !b.command.trim() || b.command.length > 4000) throw fail(400, 'Write a command after the !.');
+      return send(res, 200, await shell(b.command, folder(b.cwd)));
+    }
+    if ((url.pathname === '/api/terminal/run' || url.pathname === '/api/terminal/read') && post) { // the agent's terminal tools
+      const b = await body(req);
+      return send(res, 200, { text: await hub.terminal(String(b.term), url.pathname.slice(14), { command: typeof b.command === 'string' ? b.command : '', ask: b.ask === true }) });
+    }
     if (url.pathname === '/api/schedules' && post) {
       const b = await body(req);
       if (b.remove) { workspace.removeSchedule(String(b.remove)); return send(res, 200, {}); }
@@ -165,12 +175,14 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const fake = process.env.AGENTS_FAKE === '1';
   const uploads = process.env.AGENTS_UPLOADS || UPLOADS;
   const store = process.env.DATABASE_URL ? createStore(process.env.DATABASE_URL) : null;
-  const hub = createHub(fake ? { claude: fakeProvider('claude'), codex: fakeProvider('codex') } : { claude: { ...claudeProvider(), history: readHistory }, codex: codexProvider() }, { uploads, store });
+  const port = Number(process.env.AGENTS_PORT) || 7690;
+  // how an agent's terminal tools reach this service
+  const bridge = fake ? null : { script: fileURLToPath(new URL('./terminal-mcp.js', import.meta.url)), url: `http://127.0.0.1:${port}`, key: process.env.AGENTS_KEY };
+  const hub = createHub(fake ? { claude: fakeProvider('claude'), codex: fakeProvider('codex') } : { claude: { ...claudeProvider(), history: readHistory }, codex: codexProvider() }, { uploads, store, bridge });
   if (store) { // new and changed chats are copied shortly after they go quiet
     setTimeout(() => hub.sync(), 10_000).unref();
     setInterval(() => hub.sync(), 120_000).unref();
   }
-  const port = Number(process.env.AGENTS_PORT) || 7690;
   const workspace = createWorkspace({ hub,
     file: process.env.AGENTS_STATE || path.join(os.homedir(), '.config/homebot/workspace.json'),
     seed: process.env.AGENTS_SEED ?? path.join(os.homedir(), '.config/tmuxlab/projects.json') });
