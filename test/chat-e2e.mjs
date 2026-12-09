@@ -223,7 +223,10 @@ try {
   };
   await check('! runs a command and the agent gets its output with the next message', async () => {
     await start();
-    await box().fill('!echo from-bang');
+    await box().fill('!echo not-a-command');
+    assert.equal(await pane(page).locator('[data-shell]').count(), 0);
+    await box().fill('! echo from-bang');
+    await pane(page).locator('[data-shell]').waitFor();
     await pane(page).getByLabel('Send', { exact: true }).click();
     await pane(page).locator('.chat-ran', { hasText: 'from-bang' }).waitFor({ timeout: 8000 });
     await send(page, 'what was that');

@@ -11,7 +11,7 @@ export function useCommands({ provider, cwd, onCustomize, onDone }) {
   // null: not one of them, send it to the agent. Otherwise resolves to false when the text should go back in the box.
   function run(text, files) {
     setNotice(''); setError('');
-    const bang = !files.length && text.trim().match(/^!\s*(\S[\s\S]*)$/);
+    const bang = !files.length && text.trim().match(/^!\s+(\S[\s\S]*)$/);
     if (bang) {
       setNotice('Running…');
       return agentApi('shell', { cwd, command: bang[1] }).then(

@@ -141,6 +141,7 @@ export default function Composer({ session, provider, cwd, catalog, busy, canSto
     if (e.key === 'Escape' && busy) onStop();
   }
 
+  const shell = /^!\s/.test(text); // `! command` runs in the terminal, so the box says so
   const modes = modesFor(provider);
   return <div className="composer flex flex-col gap-2" onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); attach(e.dataTransfer.files); }}>
     {suggestions.length > 0 && <div className="suggestions flex max-h-56 flex-col overflow-auto rounded-lg border bg-popover p-1 shadow-md" role="listbox" aria-label={token.kind === 'file' ? 'Files' : 'Commands'}>
@@ -157,8 +158,8 @@ export default function Composer({ session, provider, cwd, catalog, busy, canSto
         <AttachmentActions><AttachmentAction aria-label={`Remove ${f.name}`} onClick={() => setFiles((old) => old.filter((x) => x.key !== f.key))}><X/></AttachmentAction></AttachmentActions>
       </Attachment>)}
     </AttachmentGroup>}
-    <InputGroup className="bg-secondary has-disabled:bg-secondary has-disabled:opacity-100 dark:bg-secondary">
-      <InputGroupTextarea ref={box} value={text} rows={1} className="max-h-48" aria-label="Message" autoFocus={!session.chat} placeholder={busy ? 'Next message…' : `Message ${PROVIDERS[provider]}…  / commands, @ files`}
+    <InputGroup data-shell={shell || undefined} className="bg-secondary has-disabled:bg-secondary has-disabled:opacity-100 dark:bg-secondary data-[shell]:border-destructive data-[shell]:text-destructive data-[shell]:ring-destructive/30">
+      <InputGroupTextarea ref={box} value={text} rows={1} className="max-h-48" aria-label="Message" autoFocus={!session.chat} placeholder={busy ? 'Next message…' : `Message ${PROVIDERS[provider]}…  / commands, @ files, ! terminal`}
         onChange={(e) => { setText(e.target.value); setCaret(e.target.selectionStart); setDismissed(''); }}
         onSelect={(e) => setCaret(e.target.selectionStart)}
         onPaste={(e) => { if (e.clipboardData.files.length) { e.preventDefault(); attach(e.clipboardData.files); } }}
