@@ -24,7 +24,6 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { Trace, TraceIcon, TraceLine, TraceTitle } from '@/components/ui/trace';
 import Composer, { setDraft } from './composer';
 import GitBar from './git-bar';
-import QuickReplies from './quick-replies';
 import { useCommands } from './use-commands';
 import { AGENT_ICON } from './projects';
 import SessionPanel from './session-panel';
@@ -380,7 +379,6 @@ export default function ChatPane({ session, chatId, onCustomize, hostRoot, home,
         <Button variant="ghost" size="icon-xs" onClick={() => act(`chats/${id}/unqueue`, { queueId: q.id })} aria-label="Remove queued message"><X/></Button>
       </div>)}
       {!side && cwd && <GitBar cwd={cwd} round={round}/>}
-      {session && !side && id && <QuickReplies onSend={(text) => send({ text, files: [] })}/>}
       {session ? <Composer session={current} provider={provider} cwd={cwd} catalog={catalog} busy={working} canStop={!!id && !restarting} restore={restore}
           onSend={send} onStop={stop} onChange={change}
           extra={{ side, info: !side && <>
