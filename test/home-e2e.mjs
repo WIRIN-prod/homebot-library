@@ -147,17 +147,9 @@ try {
     await page.locator('.chat-pane .msg-user', { hasText: 'status' }).waitFor();
     await page.locator('.chat-pane .msg-agent', { hasText: 'You said: status' }).waitFor();
   });
-  await check('quick replies send in one tap, and can be changed', async () => {
-    const replies = page.getByRole('group', { name: 'Quick replies' });
-    await replies.getByRole('button', { name: 'continue' }).click();
-    await page.locator('.chat-pane .msg-agent', { hasText: 'You said: continue' }).waitFor();
-    await replies.getByRole('button', { name: 'Edit quick replies' }).click();
-    await page.getByRole('textbox', { name: 'Quick replies, one to a line' }).fill('ship it');
-    await page.getByRole('button', { name: 'Save' }).click();
-    await page.reload();
-    await replies.getByRole('button', { name: 'ship it' }).waitFor();
+  await check('the chat shows its git bar, with no preset replies above the box', async () => {
     await page.locator('.chat-pane .git-bar').waitFor();
-    assert.equal(await replies.getByRole('button', { name: 'retry' }).count(), 0);
+    assert.equal(await page.getByRole('group', { name: 'Quick replies' }).count(), 0);
     await page.screenshot({ path: `${SHOTS}/chat-git.png` });
   });
   await check('test runs and cron chats are kept out of History until asked for', async () => {

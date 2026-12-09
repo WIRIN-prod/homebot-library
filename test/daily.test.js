@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { isClutter, latestByProject, quickReplies } from '../lib/chat.js';
+import { isClutter, latestByProject } from '../lib/chat.js';
 
 const projects = [{ id: 'all', cwd: '/' }, { id: 'app', cwd: '/home/u/app' }, { id: 'scratch', cwd: '/tmp/kept' }];
 const chat = (cwd, title = 'a chat', more = {}) => ({ cwd, title, ...more });
@@ -30,8 +30,3 @@ test('each project’s latest chat: its own folder, newest first, nothing hidden
   assert.equal(latest.has('scratch'), false);
 });
 
-test('quick replies: the usual three until you choose your own', () => {
-  assert.deepEqual(quickReplies(null), ['status', 'continue', 'retry']);
-  assert.deepEqual(quickReplies(' ship it \n\nstatus\nstatus\n'), ['ship it', 'status']);
-  assert.deepEqual(quickReplies(''), []);
-});
