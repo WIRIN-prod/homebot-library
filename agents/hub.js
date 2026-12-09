@@ -1,5 +1,6 @@
 // The live chats. Providers own the history; this only holds what is running or waiting for you.
 import { fail } from './check.js';
+import * as realTerminal from './terminal.js';
 
 const PAGE = 100; // messages and steps sent to a screen at a time
 const KEEP_INSIDE = 200; // and of each subagent's own
@@ -38,7 +39,7 @@ function page(items, before) {
 // what a list shows under a chat: the words, without the markdown around them
 const plain = (text) => text.replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/[*_`#>\[\]]+/g, '').replace(/\s+/g, ' ').trim();
 
-export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads = '', store = null, quietMs = 120_000 } = {}) {
+export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads = '', store = null, quietMs = 120_000, terminal = realTerminal, bridge = null } = {}) {
   const lists = new Map();
   const listed = (name) => {
     const hit = lists.get(name);
@@ -118,6 +119,16 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
     chat.timer.unref?.();
   }
 
+  // puts a question to the person and waits for the answer
+  function raise(chat, ask, signal) {
+    return new Promise((resolve) => {
+      const id = `ask${++asks}`;
+      const answer = (reply) => { chat.asks.delete(id); resolve(reply); };
+      chat.asks.set(id, { ask: { ...ask, id }, resolve: answer });
+      signal?.addEventListener('abort', () => { answer({ decision: 'deny' }); askList(chat); }, { once: true });
+      askList(chat);
+    });
+  }
   const queueList = (chat) => tell(chat.key, { type: 'queue', queue: chat.queue });
   const note = (chat, text) => { const it = { id: `x${Date.now()}-${++queued}`, kind: 'note', text }; chat.items.set(it.id, it); tell(chat.key, { type: 'item', item: it }); };
   // what an agent process was started with; a difference means it has to be reopened
@@ -213,13 +224,7 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       },
       ask(ask, signal) {
         if (gen !== chat.gen) return Promise.resolve({ decision: 'deny' });
-        return new Promise((resolve) => {
-          const id = `ask${++asks}`;
-          const answer = (reply) => { chat.asks.delete(id); resolve(reply); };
-          chat.asks.set(id, { ask: { ...ask, id }, resolve: answer });
-          signal?.addEventListener('abort', () => { answer({ decision: 'deny' }); askList(chat); }, { once: true });
-          askList(chat);
-        });
+        return raise(chat, ask, signal);
       },
     };
   }
@@ -235,12 +240,12 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
     known.catch(() => {});
     chat.opened = wanted(chat);
     const gen = chat.gen;
-    const opened = providers[chat.provider].open({ id, cwd: chat.cwd, mode: chat.mode, model: chat.model, effort: chat.effort, uploads, ...handlers(chat, identified) })
+    const opened = providers[chat.provider].open({ id, cwd: chat.cwd, mode: chat.mode, model: chat.model, effort: chat.effort, uploads, ...(bridge ? { terminal: { ...bridge, term: chat.tid } } : {}), ...handlers(chat, identified) })
       .then((session) => { if (gen === chat.gen) chat.session = session; else session.close(); }, (e) => { identified(null, e.message); throw fail(502, e.message); });
     return { opened, known };
   }
 
-  const blank = (provider, cwd, mode, model, effort = '') => ({ key: '', provider, cwd, mode, model, effort, queue: [], gen: 0, opened: null, items: new Map(), asks: new Map(), working: false, title: '', created: Date.now(), updated: Date.now(), session: null, timer: null });
+  const blank = (provider, cwd, mode, model, effort = '') => ({ key: '', provider, cwd, mode, model, effort, queue: [], gen: 0, opened: null, items: new Map(), asks: new Map(), working: false, title: '', created: Date.now(), updated: Date.now(), session: null, timer: null, tid: `hb-${Math.random().toString(36).slice(2, 10)}` });
 
   async function load(key) {
     let chat = live.get(key);
@@ -410,6 +415,24 @@ export function createHub(providers, { idleMs = 600_000, cacheMs = 5000, uploads
       const value = providers[provider].catalog(cwd).catch((e) => { catalogs.delete(at); throw fail(502, e.message); });
       catalogs.set(at, { at: Date.now(), value });
       return value;
+    },
+    // the agent's two terminal tools: `read` the screen, or `run` a command once the person has agreed where that is needed
+    terminalId: (key) => live.get(key)?.tid,
+    async terminal(tid, op, { command = '', ask: confirm = false } = {}) {
+      const chat = [...live.values()].find((c) => c.tid === tid);
+      if (!chat) throw fail(404, 'That chat is not running.');
+      if (op === 'read') return terminal.screen(tid).catch(() => 'The terminal has not been used yet.');
+      if (!command.trim() || command.length > 4000) throw fail(400, 'Give a command.');
+      if (chat.mode === 'read') return 'Not allowed: this chat is read-only.';
+      if (chat.mode !== 'auto' || confirm || terminal.NEEDS_YOU.test(command)) {
+        const reply = await raise(chat, { kind: 'permission', title: 'Run in the terminal?', detail: command });
+        if (reply.decision === 'deny') return 'The user said no.';
+      }
+      const r = await terminal.run(tid, chat.cwd, command);
+      if (r.status === 'waiting') note(chat, `Waiting for you in the terminal “${tid}”: type the password there.`);
+      if (r.status === 'done') return `${r.screen}\n[exit ${r.exit}]`;
+      if (r.status === 'waiting') return `${r.screen}\n[Waiting for the user to type a secret in the terminal “${tid}”. Tell them, then call terminal_read once they have.]`;
+      return `${r.screen}\n[Still running after a minute. Call terminal_read to check on it.]`;
     },
     answer(key, askId, reply) {
       const chat = live.get(key);

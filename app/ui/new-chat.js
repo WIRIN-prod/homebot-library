@@ -48,6 +48,7 @@ export default function NewChat({ shared, where, projects, loaded, hostRoot, nav
   }
   const commands = useCommands({ provider, cwd, onCustomize, onDone: () => setRound((n) => n + 1) });
   async function start({ text, files }) {
+    text = commands.take(text);
     if (going.current) return false;
     going.current = true; setStarting(true); setError('');
     let session;
@@ -78,6 +79,7 @@ export default function NewChat({ shared, where, projects, loaded, hostRoot, nav
           <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground" title={cwd}>{cwd}</span>
         </div>
         {starting && <Marker role="status"><MarkerIcon><Spinner/></MarkerIcon><MarkerContent className="shimmer">Starting</MarkerContent></Marker>}
+        {commands.ran.map((r, i) => <Marker key={i} className="chat-ran text-xs"><MarkerContent><pre className="max-h-40 overflow-auto font-mono whitespace-pre-wrap">{`$ ${r.command}\n${r.output}${r.exit ? `\n(exit ${r.exit})` : ''}`}</pre></MarkerContent></Marker>)}
         {commands.notice && <Marker className="chat-notice text-xs" role="status"><MarkerContent>{commands.notice}</MarkerContent></Marker>}
         <Problem>{error || commands.error}</Problem>
         {cwd && <GitBar cwd={cwd}/>}
